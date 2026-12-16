@@ -12,14 +12,14 @@
     "build": "pnpm -r --filter \"./packages/*\" run build",
     "test": "pnpm -r --filter \"./packages/*\" run test",
     "test:e2e": "pnpm --filter @activelayer/signals run test:e2e",
+    "test:release": "node scripts/test-lockstep.mjs",
     "typecheck": "pnpm -r run typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "changeset": "changeset",
     "version-packages": "changeset version && pnpm install --lockfile-only",
-    "build:examples": "pnpm -r --filter \"./examples/*\" run build",
-    "release": "pnpm build && changeset publish"
+    "build:examples": "pnpm -r --filter \"./examples/*\" run build"
   },
   "devDependencies": {
     "@changesets/cli": "^3.2.0",

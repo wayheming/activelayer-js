@@ -54,6 +54,10 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
+      # The release workflow publishes one version for all four packages.
+      - name: Changesets keep the four packages on one version
+        run: pnpm test:release
+
       - name: Build the examples
         run: pnpm build:examples
 

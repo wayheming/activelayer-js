@@ -93,19 +93,33 @@ The browser test needs Chromium once: `pnpm --filter @activelayer/signals exec p
 
 ## Releasing
 
-Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets). Packages are published to npm under the `@activelayer` scope by the release workflow; nobody publishes from a laptop.
+Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets). Packages are published to npm under the `@activelayer` scope by the **Release** workflow, which a maintainer starts by hand. Nothing is published on a push, and nobody publishes from a laptop.
+
+The four packages are released together and always share one version. Changesets is configured with a `fixed` group, so a changeset that names a single package still moves all four to the same new version; the ones without changes of their own get a version bump only. `pnpm test:release` checks this, and it runs in CI.
 
 1. **Describe the change.** In the pull request that changes a package, run `pnpm changeset`, pick the packages and the bump (patch, minor or major), and write one line for the changelog. Commit the generated file in `.changeset/`.
-2. **Merge to `main`.** The release workflow opens (or updates) a pull request titled **Version Packages**. It applies the pending changesets: it bumps the versions, updates each package's `CHANGELOG.md`, and removes the changeset files.
-3. **Merge the Version Packages pull request.** The workflow runs again, finds versions that are not on npm yet, builds, and publishes them with `--access public` and [provenance](https://docs.npmjs.com/generating-provenance-statements). It also creates the git tags and GitHub releases.
+2. **Merge to `main`.** The **Version Packages** workflow opens (or updates) a pull request with that title. It applies the pending changesets: it bumps the versions, updates each package's `CHANGELOG.md`, and removes the changeset files. This workflow cannot publish.
+3. **Merge the Version Packages pull request,** and wait for CI to pass on the resulting commit on `main`. Pull requests opened by a workflow do not start CI on their own; close and reopen the pull request to run it there.
+4. **Start the release.** Under Actions → Release → Run workflow, keep the branch on `main` and enter the version (for example `0.1.3`) and the full SHA of the commit on `main` to publish.
 
-A version that is set in a `package.json` but not yet on npm is published by the same step, without a changeset. `0.1.1` and `0.1.2` were prepared that way: the versions and changelog entries were written by hand in the pull request.
+The Release workflow then:
+
+- refuses to run from any branch but `main`, or when `main` is no longer at the SHA you entered;
+- checks that all four packages are at the version you entered and that no changeset is left;
+- requires the three CI jobs (Node 22, Node 24, Chromium) to have passed on that exact commit;
+- shows the version, the commit and the packages it will publish in the run summary;
+- builds and packs the tarballs in a job without credentials;
+- publishes those tarballs with `--access public` and [provenance](https://docs.npmjs.com/generating-provenance-statements), in a job that does nothing else. Versions that are on npm already are skipped, so a run that failed halfway can be started again;
+- creates the tag `v<version>` and a GitHub release.
+
+If you add approvers to the `npm-publish` environment, the publish job waits for one of them after the summary is shown.
 
 ### One-time setup
 
-- **npm trusted publishing (preferred).** For each of the four packages on npmjs.com, add a trusted publisher: GitHub Actions, this repository, workflow file `release.yml`. The workflow then publishes with a short-lived OIDC token and no stored secret. A package must exist on npm before a trusted publisher can be added to it, so the very first publish of each package needs the token below.
-- **`NPM_TOKEN` (fallback).** A granular npm access token with read and write access to the `@activelayer` scope, stored as the repository secret `NPM_TOKEN`. The workflow uses it when it is set. Remove the secret once trusted publishing is configured.
-- **Repository settings.** Under Settings → Actions → General, allow GitHub Actions to create and approve pull requests, so the workflow can open the Version Packages pull request.
+- **npm trusted publishing (preferred).** For each of the four packages (`@activelayer/signals`, `@activelayer/core`, `@activelayer/next`, `@activelayer/express`), open the package on npmjs.com → Settings → Trusted Publisher → GitHub Actions and enter: organization or user `wayheming`, repository `activelayer-js`, workflow filename `release.yml`, environment `npm-publish`. The workflow then publishes with a short-lived OIDC token and no stored secret. Once it works, set each package's publishing access to "Require two-factor authentication and disallow tokens".
+- **`NPM_TOKEN` (fallback).** Only if trusted publishing cannot be used: a granular npm access token with read and write access to the four packages, which can publish without an interactive second factor, stored as a secret of the `npm-publish` environment (Settings → Environments), not as a repository secret. Only the publish step sees it. Remove it once trusted publishing is configured.
+- **The `npm-publish` environment.** Under Settings → Environments, create `npm-publish`, restrict its deployment branches to `main`, and optionally add required reviewers.
+- **Repository settings.** Under Settings → Actions → General, allow GitHub Actions to create and approve pull requests, so the Version Packages pull request can be opened.
 
 ## License
 
