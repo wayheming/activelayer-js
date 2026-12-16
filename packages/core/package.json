@@ -1,6 +1,6 @@
 {
   "name": "@activelayer/core",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Typed, fetch-only client for the ActiveLayer spam detection API. Runs on Node.js, Edge runtimes and Bun.",
   "license": "MIT",
   "homepage": "https://activelayer.com",

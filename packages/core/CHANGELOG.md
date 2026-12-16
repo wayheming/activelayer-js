@@ -1,5 +1,11 @@
 # @activelayer/core
 
+## 0.1.3
+
+### Patch Changes
+
+- @activelayer/signals@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes
