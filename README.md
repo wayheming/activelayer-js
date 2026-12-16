@@ -76,7 +76,7 @@ Building with a coding assistant? Point it at [`llms.txt`](llms.txt).
 
 ## Development
 
-This is a [pnpm](https://pnpm.io) workspace. It needs Node.js 20.9 or newer.
+This is a [pnpm](https://pnpm.io) workspace. Working on the SDKs needs Node.js 22.12 or newer; the published packages run on older versions (see each package).
 
 ```sh
 corepack enable
