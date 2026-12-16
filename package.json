@@ -13,6 +13,7 @@
     "test": "pnpm -r --filter \"./packages/*\" run test",
     "test:e2e": "pnpm --filter @activelayer/signals run test:e2e",
     "test:release": "node scripts/test-lockstep.mjs",
+    "test:docs": "node scripts/check-readme-snippets.mjs",
     "typecheck": "pnpm -r run typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",

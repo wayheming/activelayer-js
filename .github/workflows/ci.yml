@@ -58,6 +58,11 @@ jobs:
       - name: Changesets keep the four packages on one version
         run: pnpm test:release
 
+      # Extracts the ts and tsx blocks of the READMEs and compiles them against the
+      # packages built above, so a quick start that does not type-check fails here.
+      - name: Type-check the README snippets
+        run: pnpm test:docs
+
       - name: Build the examples
         run: pnpm build:examples
 

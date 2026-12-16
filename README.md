@@ -28,33 +28,19 @@ npm install @activelayer/next
 ACTIVELAYER_API_KEY=your-api-key
 ```
 
-```tsx
-// app/contact/page.tsx
-import { ActiveLayerSignals } from '@activelayer/next/client';
-import { send } from './actions';
-
-export default function ContactPage() {
-  return (
-    <form action={send}>
-      <input name="email" type="email" required />
-      <textarea name="message" required />
-      <ActiveLayerSignals />
-      <button type="submit">Send</button>
-    </form>
-  );
-}
-```
-
 ```ts
 // app/contact/actions.ts
 'use server';
 
 import { checkSubmission } from '@activelayer/next';
 
-export async function send(formData: FormData) {
+export type ContactState = { error?: string; sent?: boolean };
+
+export async function send(_previous: ContactState, formData: FormData): Promise<ContactState> {
   const { isSpam } = await checkSubmission(formData, {
     fields: { email: 'email', message: 'message' },
     type: 'form',
+    expectSignals: true,
   });
 
   if (isSpam) {
@@ -62,8 +48,35 @@ export async function send(formData: FormData) {
   }
 
   // Deliver the message.
+  return { sent: true };
 }
 ```
+
+```tsx
+// app/contact/contact-form.tsx
+'use client';
+
+import { ActiveLayerSignals } from '@activelayer/next/client';
+import { useActionState } from 'react';
+import { send } from './actions';
+
+export function ContactForm() {
+  const [state, action] = useActionState(send, {});
+
+  return (
+    <form action={action}>
+      <input name="email" type="email" required />
+      <textarea name="message" required />
+      <ActiveLayerSignals />
+      {state.error ? <p role="alert">{state.error}</p> : null}
+      {state.sent ? <p role="status">Thank you.</p> : null}
+      <button type="submit">Send</button>
+    </form>
+  );
+}
+```
+
+Render `<ContactForm />` from `app/contact/page.tsx`. The [`@activelayer/next` README](packages/next) has the details.
 
 For Express, see [`@activelayer/express`](packages/express). For anything else that runs JavaScript on the server, see [`@activelayer/core`](packages/core). Complete apps are in [`examples/`](examples).
 
