@@ -1,0 +1,69 @@
+name: Release
+
+# On every push to main:
+# - while there are pending changesets, open or update the "Version Packages" pull request;
+# - once that pull request is merged, publish the new versions to npm.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Version or publish
+    if: github.repository == 'wayheming/activelayer-js'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # version commit, git tags, GitHub releases
+      pull-requests: write # the "Version Packages" pull request
+      id-token: write # npm trusted publishing (OIDC) and provenance
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs a recent npm.
+      - run: npm install --global npm@latest
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check before releasing
+        run: |
+          pnpm build
+          pnpm typecheck
+          pnpm test
+
+      # Preferred: npm trusted publishing, with no stored secret.
+      # Fallback: the NPM_TOKEN repository secret, used only when it is set.
+      - name: Use NPM_TOKEN when it is set
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "NPM_TOKEN=$NPM_TOKEN" >> "$GITHUB_ENV"
+            echo "NODE_AUTH_TOKEN=$NPM_TOKEN" >> "$GITHUB_ENV"
+          fi
+
+      - name: Open the Version Packages pull request, or publish
+        uses: changesets/action@v2
+        with:
+          version-script: pnpm version-packages
+          publish-script: pnpm release
+          pr-title: Version Packages
+          commit-message: Version Packages
+          create-github-releases: true
+        env:
+          NPM_CONFIG_PROVENANCE: 'true'
