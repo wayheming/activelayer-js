@@ -1,6 +1,6 @@
 {
   "name": "@activelayer/signals",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Browser collector for the ActiveLayer honeypot, behavioral and environment signals. No CAPTCHA.",
   "license": "MIT",
   "homepage": "https://activelayer.com",

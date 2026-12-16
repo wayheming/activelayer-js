@@ -1,5 +1,12 @@
 # @activelayer/express
 
+## 0.1.2
+
+### Patch Changes
+
+- Docs: with Vercel system environment variables disabled, use `trustedProxy: 'vercel'` instead of `'auto'`.
+- Updated dependency `@activelayer/core`.
+
 ## 0.1.1
 
 ### Patch Changes

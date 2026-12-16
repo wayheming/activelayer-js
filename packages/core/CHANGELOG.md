@@ -1,5 +1,11 @@
 # @activelayer/core
 
+## 0.1.2
+
+### Patch Changes
+
+- Docs: `trustedProxy: 'auto'` recognises Vercel by its `VERCEL` system environment variable. Projects that have system environment variables disabled must enable them or set `trustedProxy: 'vercel'`.
+
 ## 0.1.1
 
 ### Patch Changes

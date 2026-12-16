@@ -775,3 +775,140 @@ describe('validation before the check', () => {
     });
   });
 });
+
+describe('Zod helpers and repeated fields in the raw form data', () => {
+  const schema = z.object({
+    email: z.string().email(),
+    name: z.string().optional(),
+    message: z.string().min(1),
+  });
+  const schema3 = z3.object({
+    email: z3.string().email(),
+    name: z3.string().optional(),
+    message: z3.string().min(1),
+  });
+
+  /** A form in which one field arrives twice. Object.fromEntries() keeps only the last value. */
+  function repeating(field: 'email' | 'name' | 'message'): FormData {
+    const form = contactForm();
+    form.append(field, field === 'email' ? 'second@example.com' : 'Buy cheap pills');
+    return form;
+  }
+
+  for (const field of ['email', 'name', 'message'] as const) {
+    it(`safeParseNotSpam() rejects a repeated ${field} without asking the API`, async () => {
+      const formData = repeating(field);
+      const input = Object.fromEntries(formData);
+      // The parsed data looks perfectly ordinary.
+      expect(schema.safeParse(input).success).toBe(true);
+
+      const options = { client: client(), ip: null, formData };
+      for (const parsed of [
+        await safeParseNotSpam(schema, input, options),
+        await safeParseNotSpam(schema3, input, options),
+      ]) {
+        expect(parsed).toMatchObject({ success: false, spam: true });
+        expect(parsed.result).toMatchObject({ isSpam: true, failedOpen: false });
+        expect(parsed.result?.error?.code).toBe('invalid_field');
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it(`notSpam() rejects a repeated ${field} without asking the API`, async () => {
+      const formData = repeating(field);
+      const onResult = vi.fn();
+      const parsed = await schema
+        .superRefine(notSpam({ client: client(), ip: null, formData, onResult }))
+        .safeParseAsync(Object.fromEntries(formData));
+
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues).toHaveLength(1);
+      expect(parsed.error?.issues[0]).toMatchObject({ code: 'custom', path: [] });
+      expect(onResult.mock.calls[0]?.[0]).toMatchObject({ error: { code: 'invalid_field' } });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  }
+
+  it('applies the same rule as withActiveLayer() to the same form', async () => {
+    const route = withActiveLayer(() => Response.json({ ok: true }), { client: client() });
+    const response = await route(
+      new Request('https://example.com/api', { method: 'POST', body: repeating('message') }),
+      undefined,
+    );
+    const formData = repeating('message');
+    const parsed = await safeParseNotSpam(schema, Object.fromEntries(formData), {
+      client: client(),
+      ip: null,
+      formData,
+    });
+    expect(response.status).toBe(422);
+    expect(parsed.success).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('follows the field map, and lets fields that are not checked repeat', async () => {
+    const formData = new FormData();
+    formData.set('contact', 'jane@example.com');
+    formData.set('body', 'Hello');
+    formData.append('topic', 'a');
+    formData.append('topic', 'b');
+    const mapped = z.object({ contact: z.string().email(), body: z.string() });
+    const options = {
+      client: client(),
+      ip: null,
+      formData,
+      fields: { email: 'contact', message: 'body', name: false as const },
+    };
+
+    const clean = await safeParseNotSpam(mapped, Object.fromEntries(formData), options);
+    expect(clean.success).toBe(true);
+    expect(sent()).toMatchObject({ email: 'jane@example.com', message: 'Hello' });
+
+    formData.append('body', 'Buy cheap pills');
+    fetchMock.mockClear();
+    const repeated = await safeParseNotSpam(mapped, Object.fromEntries(formData), options);
+    expect(repeated).toMatchObject({ success: false, spam: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects it whether the call fails open or closed', async () => {
+    const formData = repeating('message');
+    const parsed = await safeParseNotSpam(schema, Object.fromEntries(formData), {
+      client: client(),
+      ip: null,
+      formData,
+      failOpen: false,
+    });
+    expect(parsed).toMatchObject({ success: false, spam: true });
+  });
+
+  it('uses a FormData input as the raw submission when no formData option is given', async () => {
+    const formData = repeating('message');
+    const fromForm = {
+      safeParseAsync: (input: unknown) =>
+        schema.safeParseAsync(Object.fromEntries(input as FormData)),
+    };
+    const parsed = await safeParseNotSpam(fromForm, formData, { client: client(), ip: null });
+    expect(parsed).toMatchObject({ success: false, spam: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // The signals are read from it too.
+    const clean = contactForm({ al_hp_email: 'bot@example.com' });
+    await safeParseNotSpam(fromForm, clean, { client: client(), ip: null });
+    expect(sent().context).toMatchObject({ honeypot_signals: { honeypot_filled: true } });
+  });
+
+  it('still checks an ordinary form once, with the parsed values', async () => {
+    const formData = contactForm();
+    const trimming = z.object({ email: z.string().trim().email(), message: z.string().trim() });
+    formData.set('message', '  Hello  ');
+    const parsed = await safeParseNotSpam(trimming, Object.fromEntries(formData), {
+      client: client(),
+      ip: null,
+      formData,
+    });
+    expect(parsed.success).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sent().message).toBe('Hello');
+  });
+});

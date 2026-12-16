@@ -1,5 +1,7 @@
 import {
   ActiveLayer,
+  ActiveLayerError,
+  extractFields,
   resolveClientIp,
   type ActiveLayerOptions,
   type CheckResult,
@@ -43,7 +45,9 @@ export interface ActiveLayerNextConfig extends Pick<
    * reverse proxies, `{ header }`, `'none'`, or `'auto'` (default).
    *
    * `'auto'` uses the address Vercel reports when the app runs on Vercel and
-   * trusts no header anywhere else. A self-hosted app therefore has to set
+   * trusts no header anywhere else. Vercel is recognised by its `VERCEL`
+   * system environment variable: a project that has system environment
+   * variables disabled must enable them or set `'vercel'`. A self-hosted app therefore has to set
    * this (or pass `ip`): Next.js does not expose the address of the
    * connection, and without one the API falls back to the address of your
    * server for every visitor.
@@ -125,7 +129,7 @@ function warnAboutUnknownIp(): void {
   console.warn(
     "ActiveLayer: the visitor's IP address is unknown, so checks are made with the address of " +
       'this server. Outside Vercel no forwarding header is trusted by default: set `trustedProxy` ' +
-      "to what sits in front of the app (for example 1 for one reverse proxy), or pass `ip`. Set `trustedProxy: 'none'` to silence this.",
+      "to what sits in front of the app (for example 1 for one reverse proxy), or pass `ip`. On Vercel with system environment variables disabled, set `trustedProxy: 'vercel'`. Set `trustedProxy: 'none'` to silence this.",
   );
 }
 
@@ -321,12 +325,35 @@ export interface NotSpamOptions extends CheckOptions {
   /** Path of the issue. Default `[]`, a form-level error. */
   path?: (string | number)[];
   /**
-   * The raw submission. Zod drops fields the schema does not list, including
-   * the signal fields; pass the `FormData` here so the signals are still read.
+   * The raw submission. Pass the `FormData` here, for two reasons. Zod drops
+   * fields the schema does not list, including the signal fields, which are
+   * read from it. And it is the only place where a repeated field is
+   * visible: a checked field that it holds more than once is rejected
+   * (`error.code === 'invalid_field'`) without asking the API.
    */
   formData?: SubmissionSource;
   /** Called with the result of the check, for example to store the `detectionId`. */
   onResult?: (result: CheckResult) => void;
+}
+
+/** Whether the raw submission holds a checked field more than once, or as a list or object. */
+function repeatsCheckedField(raw: SubmissionSource, options: NotSpamOptions): boolean {
+  try {
+    extractFields(raw, options.fields);
+    return false;
+  } catch (error) {
+    if (error instanceof ActiveLayerError && error.code === 'invalid_field') {
+      return true;
+    }
+    throw error;
+  }
+}
+
+function isFormSource(value: unknown): value is FormData | URLSearchParams {
+  return (
+    (typeof FormData !== 'undefined' && value instanceof FormData) ||
+    (typeof URLSearchParams !== 'undefined' && value instanceof URLSearchParams)
+  );
 }
 
 /** Check data that already passed validation. The signals come from the raw submission. */
@@ -336,11 +363,20 @@ async function checkParsed(data: unknown, options: NotSpamOptions): Promise<Chec
   const fields = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
 
   const submission = submissionOptions(options, headers);
-  // Zod drops the signal fields, so they are read from the raw submission.
+  let source: SubmissionSource = fields;
   if (options.formData) {
+    // Zod drops the signal fields, so they are read from the raw submission.
     submission.signals = options.formData;
+    // The parsed data holds one value per field, whatever was posted:
+    // Object.fromEntries() keeps the last of a repeated field. Only the raw
+    // submission shows that a checked field arrived more than once, so it is
+    // held to the same rule as in withActiveLayer().
+    if (repeatsCheckedField(options.formData, options)) {
+      // The client refuses it (invalid_field) without asking the API.
+      source = options.formData;
+    }
   }
-  const result = await client.checkSubmission(fields, submission, requestOptions(options));
+  const result = await client.checkSubmission(source, submission, requestOptions(options));
 
   if (options.onResult) {
     options.onResult(result);
@@ -438,7 +474,10 @@ export async function safeParseNotSpam<Output, Failure>(
     return { success: false, spam: false, error: parsed.error, result: null };
   }
 
-  const result = await checkParsed(parsed.data, options);
+  // A schema that parses the form data itself (zod-form-data, say) is given
+  // the raw submission as its input.
+  const raw = options.formData ?? (isFormSource(input) ? input : undefined);
+  const result = await checkParsed(parsed.data, raw ? { ...options, formData: raw } : options);
   if (result.isSpam) {
     return { success: false, spam: true, message: options.message ?? SPAM_MESSAGE, result };
   }

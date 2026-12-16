@@ -1,6 +1,6 @@
 {
   "name": "@activelayer/next",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "ActiveLayer spam protection for Next.js: Server Actions, Route Handlers, a Zod helper and a signals component. No CAPTCHA.",
   "license": "MIT",
   "homepage": "https://activelayer.com",
