@@ -1,0 +1,190 @@
+# ActiveLayer JavaScript SDKs
+
+> ActiveLayer checks form submissions for spam on the server and returns a verdict. There is no CAPTCHA and no client-side challenge. These packages integrate it into Next.js, Express and any JavaScript server. This file tells coding assistants how to wire the SDK in correctly.
+
+## Packages
+
+- `@activelayer/next`: Next.js App Router. Use this in Next.js projects.
+- `@activelayer/express`: Express middleware (Fastify through `@fastify/express`).
+- `@activelayer/core`: `fetch`-only API client for any other server runtime (Node.js 18+, Edge, Bun, Deno).
+- `@activelayer/signals`: browser collector for the invisible signal fields. Already included by `@activelayer/next`.
+
+## Rules that must hold in every integration
+
+1. The check runs on the server. Never import `@activelayer/core`, `@activelayer/next` (the root entry) or `@activelayer/express` into browser code. Only `@activelayer/next/client` and `@activelayer/signals` are for the browser.
+2. The API key is a secret. Read it from the `ACTIVELAYER_API_KEY` environment variable. Never hard-code it, never commit it, never expose it with a `NEXT_PUBLIC_` prefix or send it to the client.
+3. In Next.js, call the check inside the Server Action or Route Handler that receives the form. Do not put it in `middleware.ts` or `proxy.ts`.
+4. Reject the submission when `result.isSpam` is `true`. Do not act on it (no email, no database write) before the check.
+5. Do not wrap the check in your own try/catch to "handle outages": it already fails open. On timeout (2 s) or API error it resolves with `{ isSpam: false, failedOpen: true, error }`. Pass `onError` to log failures.
+6. Pass the visitor's IP, never the server's. The Next.js and Express packages read it from the request for you. Set `trustedProxy` to match the deployment: `'vercel'` on Vercel, `'cloudflare'` behind Cloudflare, a number for that many reverse proxies you control, `{ header: 'name' }` for a custom header. A wrong client IP is the most likely cause of false positives. In Express you can use `app.set('trust proxy', n)` instead.
+7. Map the form's real field names with `fields`. The defaults are `email`, `name` and `message`. Do not send passwords or payment data: only map the email, the name and the free-text message.
+8. Choose the right `type`: `'form'` (contact and other forms), `'comment'`, `'user_registration'` (sign-up), `'review'`.
+9. Show the visitor a neutral error ("Your message could not be sent"). Do not tell them they were classified as spam, and do not show the `detectionId`.
+10. Do not add a CAPTCHA alongside ActiveLayer. It is not needed.
+
+## Next.js: Server Action
+
+```tsx
+// app/contact/page.tsx
+import { ActiveLayerSignals } from '@activelayer/next/client';
+import { send } from './actions';
+
+export default function ContactPage() {
+  return (
+    <form action={send}>
+      <input name="name" />
+      <input name="email" type="email" required />
+      <textarea name="message" required />
+      <ActiveLayerSignals />
+      <button type="submit">Send</button>
+    </form>
+  );
+}
+```
+
+```ts
+// app/contact/actions.ts
+'use server';
+
+import { checkSubmission } from '@activelayer/next';
+
+export async function send(formData: FormData) {
+  const result = await checkSubmission(formData, {
+    fields: { name: 'name', email: 'email', message: 'message' },
+    type: 'form',
+    formId: 'contact',
+    expectSignals: true, // because the form renders <ActiveLayerSignals />
+    trustedProxy: 'vercel', // match the deployment
+  });
+
+  if (result.isSpam) {
+    return { error: 'Your message could not be sent.' };
+  }
+
+  // Not spam: deliver the message.
+}
+```
+
+- `<ActiveLayerSignals />` must be inside the `<form>`. It is a client component and can be rendered from a server component.
+- Set `expectSignals: true` only on forms that render `<ActiveLayerSignals />`.
+- `checkSubmission()` reads the IP address and user agent from `headers()`. It must be called during a request.
+
+## Next.js: Route Handler
+
+```ts
+// app/api/contact/route.ts
+import { withActiveLayer } from '@activelayer/next';
+
+export const POST = withActiveLayer(
+  async (request, context, check) => {
+    const data = await request.formData(); // or request.json()
+    return Response.json({ ok: true });
+  },
+  { fields: { email: 'email', message: 'message' }, type: 'form' },
+);
+```
+
+Spam gets a `422` response and the handler does not run. The request body is still unread when the handler runs. When the client sends JSON, add the signals to the body: `{ ...data, ...(await collectSignals(form)) }` with `collectSignals` from `@activelayer/signals`.
+
+## Next.js: Zod
+
+```ts
+import { notSpam } from '@activelayer/next';
+
+const schema = z
+  .object({ email: z.string().email(), message: z.string().min(1) })
+  .superRefine(notSpam({ type: 'form', formData }));
+
+const parsed = await schema.safeParseAsync(Object.fromEntries(formData));
+```
+
+Use `safeParseAsync` or `parseAsync` (the check is asynchronous) and pass the raw `formData` (Zod strips the signal fields).
+
+## Shared settings in Next.js
+
+```ts
+// lib/activelayer.ts
+import { createActiveLayer } from '@activelayer/next';
+
+export const activelayer = createActiveLayer({
+  trustedProxy: 'vercel',
+  onError: (error) => console.warn(`[activelayer] ${error.code}: ${error.message}`),
+});
+// activelayer.checkSubmission(...), activelayer.withActiveLayer(...), activelayer.notSpam(...)
+```
+
+## Express
+
+```js
+import express from 'express';
+import { protect } from '@activelayer/express';
+
+app.set('trust proxy', 1); // only if there is a reverse proxy in front
+
+app.post(
+  '/contact',
+  express.urlencoded({ extended: false }), // must come before protect()
+  protect({ fields: { name: 'name', email: 'email', message: 'message' }, type: 'form' }),
+  (req, res) => {
+    // Not spam. req.activelayer holds the result.
+    res.send('Thank you!');
+  },
+);
+```
+
+`protect()` needs a parsed `req.body`: put it after `express.urlencoded()` or `express.json()`. Spam gets a `422` JSON response; use `onSpam(req, res, next, result)` to render your own.
+
+## Any other server: @activelayer/core
+
+```ts
+import { createClient, resolveClientIp } from '@activelayer/core';
+
+const activelayer = createClient(); // reads ACTIVELAYER_API_KEY; create once and reuse
+
+const result = await activelayer.checkSubmission(formData, {
+  fields: { email: 'email', message: 'message' },
+  type: 'form',
+  ip: resolveClientIp(request.headers, { trustedProxy: 'cloudflare' }),
+  userAgent: request.headers.get('user-agent'),
+});
+
+if (result.isSpam) {
+  return new Response('Your message could not be sent.', { status: 422 });
+}
+```
+
+Lower level: `activelayer.check({ type, email, name, message, ip, userAgent, context: { formId } })`. Report a wrong verdict with `activelayer.feedback({ detectionId, isSpam })`. Test the key with `activelayer.verify()`.
+
+## Signals without React
+
+```html
+<form method="post" action="/contact" data-activelayer>
+  ...
+</form>
+<script src="/vendor/activelayer/signals.js" defer></script>
+```
+
+Serve `node_modules/@activelayer/signals/dist/activelayer-signals.min.js` at that URL. The script adds three off-screen fields to forms marked with `data-activelayer` (`al_hp_email`, `activelayer_behavioral_signals`, `activelayer_env_signals`) and fills them in. Do not rename them and do not validate them yourself: pass the whole submitted body to the SDK and it reads them.
+
+With a bundler: `import { attach } from '@activelayer/signals'; attach(formElement);`
+
+## Result
+
+```ts
+{
+  isSpam: boolean;            // reject the submission when true
+  detectionId: string | null; // keep it to send feedback
+  executionTime: number | null;
+  failedOpen: boolean;        // true when the API could not be asked
+  error?: ActiveLayerError;   // code: 'missing_api_key' | 'timeout' | 'network' | 'http' | 'invalid_response' | 'invalid_request'
+}
+```
+
+## Docs
+
+- [Next.js package](packages/next/README.md)
+- [Express package](packages/express/README.md)
+- [Core client](packages/core/README.md): options, request limits, client IP resolution, fail-open behaviour
+- [Signals](packages/signals/README.md): field names, standalone script, events
+- [Next.js example app](examples/next-app)
+- [Express example app](examples/express-form)

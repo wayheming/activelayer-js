@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Server-rendered fields</title>
+  </head>
+  <body>
+    <!-- The signal fields below are what a server template (Blade, Twig, plain HTML) renders. -->
+    <form id="contact" method="post" action="/submit">
+      <label>Email <input name="email" type="email" /></label>
+      <label>Message <textarea name="message"></textarea></label>
+      <div
+        class="activelayer-env-wrap"
+        aria-hidden="true"
+        style="
+          position: absolute !important;
+          left: -9999px !important;
+          top: -9999px !important;
+          width: 1px !important;
+          height: 1px !important;
+          overflow: hidden !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+        "
+      >
+        <input
+          type="text"
+          name="activelayer_env_signals"
+          value=""
+          class="activelayer-env-signals"
+          autocomplete="off"
+          tabindex="-1"
+        />
+      </div>
+      <div
+        class="activelayer-behavioral-wrap"
+        aria-hidden="true"
+        style="
+          position: absolute !important;
+          left: -9999px !important;
+          top: -9999px !important;
+          width: 1px !important;
+          height: 1px !important;
+          overflow: hidden !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+        "
+      >
+        <input
+          type="text"
+          name="activelayer_behavioral_signals"
+          value=""
+          class="activelayer-behavioral-signals"
+          autocomplete="off"
+          tabindex="-1"
+        />
+      </div>
+      <div
+        class="activelayer-hp-wrap"
+        aria-hidden="true"
+        style="
+          position: absolute !important;
+          left: -9999px !important;
+          top: -9999px !important;
+          width: 1px !important;
+          height: 1px !important;
+          overflow: hidden !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+        "
+      >
+        <label class="activelayer-sr-only">Leave this field empty</label
+        ><input
+          type="email"
+          name="al_hp_email"
+          value=""
+          class="activelayer-hp-field"
+          autocomplete="off"
+          tabindex="-1"
+        />
+      </div>
+      <button type="submit">Send</button>
+    </form>
+    <script src="/activelayer-signals.min.js" defer></script>
+  </body>
+</html>

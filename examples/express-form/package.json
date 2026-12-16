@@ -1,0 +1,18 @@
+{
+  "name": "@activelayer-examples/express-form",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Express example: a server-rendered contact form protected by ActiveLayer.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "build": "node --check server.js"
+  },
+  "dependencies": {
+    "@activelayer/express": "workspace:*",
+    "@activelayer/signals": "workspace:*",
+    "express": "^5.3.0"
+  }
+}
