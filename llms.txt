@@ -24,13 +24,24 @@
 
 ## Next.js: Server Action
 
+Pick the version that matches the app's React. Check `react` in its `package.json`.
+
+### React 19 (Next.js 15 and later): useActionState
+
+`useActionState` does not exist in React 18 (Next.js 14). Do not use this version there.
+
 ```ts
 // app/contact/actions.ts
 'use server';
 
 import { checkSubmission } from '@activelayer/next';
 
-export type ContactState = { status: 'idle' | 'sent' } | { status: 'error'; message: string };
+export type ContactState = {
+  status: 'idle' | 'sent' | 'error';
+  error?: string;
+  // What was submitted, so that a rejected form is not handed back empty.
+  values?: { name: string; email: string; message: string };
+};
 
 export async function send(_previous: ContactState, formData: FormData): Promise<ContactState> {
   const result = await checkSubmission(formData, {
@@ -41,7 +52,12 @@ export async function send(_previous: ContactState, formData: FormData): Promise
   });
 
   if (result.isSpam) {
-    return { status: 'error', message: 'Your message could not be sent.' };
+    const text = (field: string) => String(formData.get(field) ?? '');
+    return {
+      status: 'error',
+      error: 'Your message could not be sent.',
+      values: { name: text('name'), email: text('email'), message: text('message') },
+    };
   }
 
   // Not spam: deliver the message.
@@ -66,11 +82,11 @@ export function ContactForm() {
 
   return (
     <form action={action}>
-      <input name="name" />
-      <input name="email" type="email" required />
-      <textarea name="message" required />
+      <input name="name" defaultValue={state.values?.name} />
+      <input name="email" type="email" required defaultValue={state.values?.email} />
+      <textarea name="message" required defaultValue={state.values?.message} />
       <ActiveLayerSignals />
-      {state.status === 'error' ? <p role="alert">{state.message}</p> : null}
+      {state.status === 'error' ? <p role="alert">{state.error}</p> : null}
       <button type="submit" disabled={pending}>
         Send
       </button>
@@ -79,7 +95,65 @@ export function ContactForm() {
 }
 ```
 
-- An action that returns a value (an error to show) goes through `useActionState`, as above. With React 19 types, `<form action={send}>` only accepts an action that returns nothing; such an action must end in `redirect()` to a page that shows the outcome.
+The action returns the submitted `values` and the fields take them as `defaultValue`, so a rejected form is not handed back empty.
+
+### Next.js 14 and React 18 (also works on React 19): a direct action and a redirect
+
+An action bound straight to `<form action={send}>` must return nothing. It ends in `redirect()` for both outcomes and the page shows the error from the query string.
+
+```ts
+// app/contact/actions.ts
+'use server';
+
+import { checkSubmission } from '@activelayer/next';
+import { redirect } from 'next/navigation';
+
+export async function send(formData: FormData): Promise<void> {
+  const result = await checkSubmission(formData, {
+    fields: { name: 'name', email: 'email', message: 'message' },
+    type: 'form',
+    formId: 'contact',
+    expectSignals: true,
+  });
+
+  if (result.isSpam) {
+    redirect('/contact?error=1');
+  }
+
+  // Not spam: deliver the message.
+  redirect('/contact/thanks');
+}
+```
+
+```tsx
+// app/contact/page.tsx
+import { ActiveLayerSignals } from '@activelayer/next/client';
+import { send } from './actions';
+
+type Props = {
+  // A plain object in Next.js 14, a Promise since Next.js 15. `await` reads both.
+  searchParams: { error?: string } | Promise<{ error?: string }>;
+};
+
+export default async function ContactPage({ searchParams }: Props) {
+  const { error } = await searchParams;
+
+  return (
+    <form action={send}>
+      {error ? <p role="alert">Your message could not be sent.</p> : null}
+      <input name="name" />
+      <input name="email" type="email" required />
+      <textarea name="message" required />
+      <ActiveLayerSignals />
+      <button type="submit">Send</button>
+    </form>
+  );
+}
+```
+
+Also add `app/contact/thanks/page.tsx`. To keep the typed values on React 18, use `useFormState` from `react-dom` in a client component; it takes the same action as `useActionState` and returns `[state, action]`.
+
+### Notes for both
 
 - `<ActiveLayerSignals />` must be inside the `<form>`. It is a client component and can be rendered from a server component.
 - Set `expectSignals: true` only on forms that render `<ActiveLayerSignals />`.

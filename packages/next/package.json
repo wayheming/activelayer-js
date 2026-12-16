@@ -83,6 +83,7 @@
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
+    "@types/react-18": "npm:@types/react@^18.3.33",
     "@types/react-dom": "^19.2.0",
     "happy-dom": "^21.0.4",
     "next": "^16.5.2",

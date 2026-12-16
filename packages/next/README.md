@@ -26,13 +26,24 @@ The key is a secret. Do not prefix it with `NEXT_PUBLIC_` and do not use it in c
 
 ## Server Actions
 
+The check goes in the Server Action that receives the form. How the action tells the form about a rejected submission depends on your React version.
+
+### React 19 (Next.js 15 and later): `useActionState`
+
+The action returns a state and the form renders it. [`useActionState`](https://react.dev/reference/react/useActionState) is new in React 19; it does not exist in the React 18 that Next.js 14 uses.
+
 ```ts
 // app/contact/actions.ts
 'use server';
 
 import { checkSubmission } from '@activelayer/next';
 
-export type ContactState = { status: 'idle' | 'sent' } | { status: 'error'; message: string };
+export type ContactState = {
+  status: 'idle' | 'sent' | 'error';
+  error?: string;
+  // What was submitted, so that a rejected form is not handed back empty.
+  values?: { name: string; email: string; message: string };
+};
 
 export async function send(_previous: ContactState, formData: FormData): Promise<ContactState> {
   const result = await checkSubmission(formData, {
@@ -43,13 +54,20 @@ export async function send(_previous: ContactState, formData: FormData): Promise
   });
 
   if (result.isSpam) {
-    return { status: 'error', message: 'Your message could not be sent.' };
+    const text = (field: string) => String(formData.get(field) ?? '');
+    return {
+      status: 'error',
+      error: 'Your message could not be sent.',
+      values: { name: text('name'), email: text('email'), message: text('message') },
+    };
   }
 
   // Deliver the message.
   return { status: 'sent' };
 }
 ```
+
+<!-- snippet-check: react 19 -->
 
 ```tsx
 // app/contact/contact-form.tsx
@@ -68,11 +86,11 @@ export function ContactForm() {
 
   return (
     <form action={action}>
-      <input name="name" />
-      <input name="email" type="email" required />
-      <textarea name="message" required />
+      <input name="name" defaultValue={state.values?.name} />
+      <input name="email" type="email" required defaultValue={state.values?.email} />
+      <textarea name="message" required defaultValue={state.values?.message} />
       <ActiveLayerSignals />
-      {state.status === 'error' ? <p role="alert">{state.message}</p> : null}
+      {state.status === 'error' ? <p role="alert">{state.error}</p> : null}
       <button type="submit" disabled={pending}>
         Send
       </button>
@@ -81,7 +99,65 @@ export function ContactForm() {
 }
 ```
 
-Render `<ContactForm />` from `app/contact/page.tsx`. The action returns what the form shows, so it goes through React's [`useActionState`](https://react.dev/reference/react/useActionState), which is why the form is a client component. An action bound straight to `<form action={send}>` has to return nothing: React 19 types reject one that returns a value. If you prefer that form, end the action with a [`redirect()`](https://nextjs.org/docs/app/api-reference/functions/redirect) for both outcomes, for example to `/contact?error=spam` and `/contact/thanks`, and render the message from `searchParams`.
+Render `<ContactForm />` from `app/contact/page.tsx`. React resets a form when its action finishes, so the action returns the submitted `values` and the fields take them as `defaultValue`: a visitor whose message was rejected does not have to type it again.
+
+### Next.js 14 and React 18: a direct action and a redirect
+
+This version works on every supported Next.js version, React 19 included. An action that is bound straight to `<form action={send}>` has to return nothing, so it ends in a [`redirect()`](https://nextjs.org/docs/app/api-reference/functions/redirect) for both outcomes, and the page shows the error from the query string.
+
+```ts
+// app/contact/actions.ts
+'use server';
+
+import { checkSubmission } from '@activelayer/next';
+import { redirect } from 'next/navigation';
+
+export async function send(formData: FormData): Promise<void> {
+  const result = await checkSubmission(formData, {
+    fields: { name: 'name', email: 'email', message: 'message' },
+    type: 'form',
+    formId: 'contact',
+    expectSignals: true,
+  });
+
+  if (result.isSpam) {
+    redirect('/contact?error=1');
+  }
+
+  // Deliver the message.
+  redirect('/contact/thanks');
+}
+```
+
+```tsx
+// app/contact/page.tsx
+import { ActiveLayerSignals } from '@activelayer/next/client';
+import { send } from './actions';
+
+type Props = {
+  // A plain object in Next.js 14, a Promise since Next.js 15. `await` reads both.
+  searchParams: { error?: string } | Promise<{ error?: string }>;
+};
+
+export default async function ContactPage({ searchParams }: Props) {
+  const { error } = await searchParams;
+
+  return (
+    <form action={send}>
+      {error ? <p role="alert">Your message could not be sent.</p> : null}
+      <input name="name" />
+      <input name="email" type="email" required />
+      <textarea name="message" required />
+      <ActiveLayerSignals />
+      <button type="submit">Send</button>
+    </form>
+  );
+}
+```
+
+Add an `app/contact/thanks/page.tsx` for the other outcome. The redirect loads the page again, so the fields come back empty. To keep what was typed on React 18, use `useFormState` from `react-dom` in a client component: it takes the same action as `useActionState` above and returns `[state, action]`.
+
+### Options
 
 `checkSubmission()` reads the mapped fields and the signal fields from the form data, and the visitor's IP address and user agent from `headers()`. It resolves with `{ isSpam, detectionId, executionTime, failedOpen, error? }`.
 
@@ -121,7 +197,11 @@ The wrapper checks `POST`, `PUT` and `PATCH` requests with a form (`application/
 - `block: false` always calls the handler; decide there with `check.isSpam`.
 - A request that repeats a checked field (`message=a&message=b`), or sends a list for one in JSON, is answered with the same `422` without asking the API. `FormData.get()` and `Object.fromEntries()` disagree on which value of a repeated field they return, so this guarantees that what your handler reads is what was checked. `check.error.code` is `'invalid_field'` in that case. `checkSubmission()` does the same in Server Actions.
 
-For forms sent as JSON, include the signals in the body:
+For forms sent as JSON, include the signals in the body. `collectSignals()` comes from `@activelayer/signals`, which your app has to depend on itself to import it:
+
+```sh
+npm install @activelayer/signals
+```
 
 ```ts
 import { collectSignals } from '@activelayer/signals';
