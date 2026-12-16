@@ -1,0 +1,51 @@
+name: Version Packages
+
+# Opens or updates the "Version Packages" pull request while there are
+# pending changesets on main. It never publishes: it has no npm credentials
+# and no id-token permission. Publishing is the manual Release workflow.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: version-packages
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  version:
+    name: Open the Version Packages pull request
+    if: github.repository == 'wayheming/activelayer-js'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the branch with the version commit
+      pull-requests: write # the pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Are there changesets to apply?
+        id: pending
+        run: |
+          count=$(find .changeset -name '*.md' ! -name 'README.md' | wc -l)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        if: steps.pending.outputs.count != '0'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        if: steps.pending.outputs.count != '0'
+        with:
+          node-version: 24
+
+      - run: pnpm install --frozen-lockfile
+        if: steps.pending.outputs.count != '0'
+
+      # No `publish` input: this action only maintains the pull request.
+      - uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2
+        if: steps.pending.outputs.count != '0'
+        with:
+          version-script: pnpm version-packages
+          pr-title: Version Packages
+          commit-message: Version Packages

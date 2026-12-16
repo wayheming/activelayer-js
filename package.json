@@ -18,8 +18,7 @@
     "format:check": "prettier --check .",
     "changeset": "changeset",
     "version-packages": "changeset version && pnpm install --lockfile-only",
-    "build:examples": "pnpm -r --filter \"./examples/*\" run build",
-    "release": "pnpm build && changeset publish"
+    "build:examples": "pnpm -r --filter \"./examples/*\" run build"
   },
   "devDependencies": {
     "@changesets/cli": "^3.2.0",
