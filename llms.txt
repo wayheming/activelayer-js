@@ -16,7 +16,7 @@
 3. In Next.js, call the check inside the Server Action or Route Handler that receives the form. Do not put it in `middleware.ts` or `proxy.ts`.
 4. Reject the submission when `result.isSpam` is `true`. Do not act on it (no email, no database write) before the check.
 5. Do not wrap the check in your own try/catch to "handle outages": it already fails open. On timeout (2 s) or API error it resolves with `{ isSpam: false, failedOpen: true, error }`. Pass `onError` to log failures.
-6. Send the visitor's IP from a source the visitor cannot write. The Next.js and Express packages resolve it for you, and by default they believe no forwarding header (`x-forwarded-for`, `cf-connecting-ip`), because anyone can send one. On Vercel nothing needs to be set, unless the project has system environment variables disabled: then enable them or set `trustedProxy: 'vercel'`. On a self-hosted app set `trustedProxy` to what really sits in front of it: a number for that many reverse proxies you control (`1` for one nginx or load balancer), or `{ header: 'name' }` for a header your proxy overwrites. Use `'cloudflare'` only when the origin can be reached through the site's Cloudflare zone and no other way (a Tunnel, or Authenticated Origin Pulls). Never set a proxy option that does not match the deployment, never read `x-forwarded-for` yourself, and never pass the server's own address as `ip`. Without a known IP the check is sent without one and is judged by the server's address. In Express you can use `app.set('trust proxy', n)` instead.
+6. Send the visitor's IP from a source the visitor cannot write. The Next.js and Express packages resolve it for you, and by default they believe no forwarding header (`x-forwarded-for`, `cf-connecting-ip`), because anyone can send one. On Vercel nothing needs to be set, unless the project has system environment variables disabled: then enable them or set `trustedProxy: 'vercel'`. On a self-hosted app set `trustedProxy` to what really sits in front of it: a number for exactly that many reverse proxies you control (`1` for one nginx or load balancer), and only when each of them appends the address it saw to `x-forwarded-for` and the app cannot be reached around them (a wrong count yields a proxy's address or one the visitor made up), or `{ header: 'name' }` for a header your proxy overwrites. Use `'cloudflare'` only when the origin can be reached through the site's Cloudflare zone and no other way (a Tunnel, or Authenticated Origin Pulls). Never set a proxy option that does not match the deployment, never read `x-forwarded-for` yourself, and never pass the server's own address as `ip`. Without a known IP the check is sent without one and is judged by the server's address. In Express you can use `app.set('trust proxy', n)` instead.
 7. Map the form's real field names with `fields`. The defaults are `email`, `name` and `message`. Do not send passwords or payment data: only map the email, the name and the free-text message.
 8. Choose the right `type`: `'form'` (contact and other forms), `'comment'`, `'user_registration'` (sign-up), `'review'`.
 9. Show the visitor a neutral error ("Your message could not be sent"). Do not tell them they were classified as spam, and do not show the `detectionId`.
@@ -24,23 +24,11 @@
 
 ## Next.js: Server Action
 
-```tsx
-// app/contact/page.tsx
-import { ActiveLayerSignals } from '@activelayer/next/client';
-import { send } from './actions';
+Pick the version that matches the app's React. Check `react` in its `package.json`.
 
-export default function ContactPage() {
-  return (
-    <form action={send}>
-      <input name="name" />
-      <input name="email" type="email" required />
-      <textarea name="message" required />
-      <ActiveLayerSignals />
-      <button type="submit">Send</button>
-    </form>
-  );
-}
-```
+### React 19 (Next.js 15 and later): useActionState
+
+`useActionState` does not exist in React 18 (Next.js 14). Do not use this version there.
 
 ```ts
 // app/contact/actions.ts
@@ -48,7 +36,14 @@ export default function ContactPage() {
 
 import { checkSubmission } from '@activelayer/next';
 
-export async function send(formData: FormData) {
+export type ContactState = {
+  status: 'idle' | 'sent' | 'error';
+  error?: string;
+  // What was submitted, so that a rejected form is not handed back empty.
+  values?: { name: string; email: string; message: string };
+};
+
+export async function send(_previous: ContactState, formData: FormData): Promise<ContactState> {
   const result = await checkSubmission(formData, {
     fields: { name: 'name', email: 'email', message: 'message' },
     type: 'form',
@@ -57,14 +52,109 @@ export async function send(formData: FormData) {
   });
 
   if (result.isSpam) {
-    return { error: 'Your message could not be sent.' };
+    const text = (field: string) => String(formData.get(field) ?? '');
+    return {
+      status: 'error',
+      error: 'Your message could not be sent.',
+      values: { name: text('name'), email: text('email'), message: text('message') },
+    };
   }
 
   // Not spam: deliver the message.
+  return { status: 'sent' };
 }
 ```
 
-- `<ActiveLayerSignals />` must be inside the `<form>`. It is a client component and can be rendered from a server component.
+```tsx
+// app/contact/contact-form.tsx (render <ContactForm /> from app/contact/page.tsx)
+'use client';
+
+import { ActiveLayerSignals } from '@activelayer/next/client';
+import { useActionState } from 'react';
+import { send } from './actions';
+
+export function ContactForm() {
+  const [state, action, pending] = useActionState(send, { status: 'idle' });
+
+  if (state.status === 'sent') {
+    return <p role="status">Thank you. Your message has been sent.</p>;
+  }
+
+  return (
+    <form action={action}>
+      <input name="name" defaultValue={state.values?.name} />
+      <input name="email" type="email" required defaultValue={state.values?.email} />
+      <textarea name="message" required defaultValue={state.values?.message} />
+      <ActiveLayerSignals />
+      {state.status === 'error' ? <p role="alert">{state.error}</p> : null}
+      <button type="submit" disabled={pending}>
+        Send
+      </button>
+    </form>
+  );
+}
+```
+
+The action returns the submitted `values` and the fields take them as `defaultValue`, so a rejected form is not handed back empty.
+
+### Next.js 14 and React 18 (also works on React 19): a direct action and a redirect
+
+`<ActiveLayerSignals />` is not supported on Next.js 14 yet (the import is `undefined` there and the page returns a 500: https://github.com/wayheming/activelayer-js/issues/8). On Next.js 14 do not render it and do not set `expectSignals`. On Next.js 15 and later, add both as in the React 19 version.
+
+An action bound straight to `<form action={send}>` must return nothing. It ends in `redirect()` for both outcomes and the page shows the error from the query string.
+
+```ts
+// app/contact/actions.ts
+'use server';
+
+import { checkSubmission } from '@activelayer/next';
+import { redirect } from 'next/navigation';
+
+export async function send(formData: FormData): Promise<void> {
+  const result = await checkSubmission(formData, {
+    fields: { name: 'name', email: 'email', message: 'message' },
+    type: 'form',
+    formId: 'contact',
+  });
+
+  if (result.isSpam) {
+    redirect('/contact?error=1');
+  }
+
+  // Not spam: deliver the message.
+  redirect('/contact/thanks');
+}
+```
+
+```tsx
+// app/contact/page.tsx
+import { send } from './actions';
+
+type Props = {
+  // A plain object in Next.js 14, a Promise since Next.js 15. `await` reads both.
+  searchParams: { error?: string } | Promise<{ error?: string }>;
+};
+
+export default async function ContactPage({ searchParams }: Props) {
+  const { error } = await searchParams;
+
+  return (
+    <form action={send}>
+      {error ? <p role="alert">Your message could not be sent.</p> : null}
+      <input name="name" />
+      <input name="email" type="email" required />
+      <textarea name="message" required />
+      <button type="submit">Send</button>
+    </form>
+  );
+}
+```
+
+Also add `app/contact/thanks/page.tsx`. To keep the typed values on React 18, use `useFormState` from `react-dom` in a client component; it takes the same action as `useActionState` and returns `[state, action]`.
+
+### Notes for both
+
+- `<ActiveLayerSignals />` must be inside the `<form>`. It is a client component and can be rendered from a server component. Next.js 15 and later only.
 - Set `expectSignals: true` only on forms that render `<ActiveLayerSignals />`.
 - `checkSubmission()` reads the IP address and user agent from `headers()`. It must be called during a request.
 - Self-hosted (not Vercel): add `trustedProxy` (rule 6), or the check carries no visitor IP.
@@ -86,7 +176,7 @@ export const POST = withActiveLayer(
 );
 ```
 
-Spam gets a `422` response and the handler does not run. The request body is still unread when the handler runs. When the client sends JSON, add the signals to the body: `{ ...data, ...(await collectSignals(form)) }` with `collectSignals` from `@activelayer/signals`.
+Spam gets a `422` response and the handler does not run. The request body is still unread when the handler runs. When the client sends JSON, first run `npm install @activelayer/signals` (the app must depend on it itself to import it), then add the signals to the body: `{ ...data, ...(await collectSignals(form)) }` with `collectSignals` from `@activelayer/signals`.
 
 ## Next.js: Zod
 
@@ -114,7 +204,7 @@ if (!parsed.success) {
 import { createActiveLayer } from '@activelayer/next';
 
 export const activelayer = createActiveLayer({
-  // trustedProxy: 1, // self-hosted behind one reverse proxy; not needed on Vercel
+  // trustedProxy: 1, // self-hosted behind exactly one reverse proxy of your own; not needed on Vercel
   onError: (error) => console.warn(`[activelayer] ${error.code}: ${error.message}`),
 });
 // activelayer.checkSubmission(...), activelayer.withActiveLayer(...), activelayer.safeParseNotSpam(...)

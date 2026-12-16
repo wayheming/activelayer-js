@@ -4,6 +4,7 @@ dist/
 next-env.d.ts
 coverage/
 test-results/
+.readme-snippets/
 playwright-report/
 *.tsbuildinfo
 .env

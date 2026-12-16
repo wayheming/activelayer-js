@@ -89,6 +89,8 @@ Alternatively, set `trustedProxy` on the middleware. It takes precedence over `r
 | `'none'`                      | No proxy: use the socket address only.                                                                                                     |
 | `'auto'`                      | The Vercel headers on Vercel, the socket address anywhere else. No other header is read.                                                   |
 
+A number is only right when exactly that many proxies of your own sit in front, each appends the address it received the connection from to `x-forwarded-for`, and the app cannot be reached around them. Too high a number, or a way around the proxies, lets a visitor supply the address; too low a number yields a proxy's address for every visitor. The same holds for Express' `trust proxy`.
+
 `'cloudflare'` is only safe with authenticated ingress for your zone: a Cloudflare Tunnel with no public access to the origin, or Authenticated Origin Pulls with a certificate of your zone or hostname. Allowing Cloudflare's IP ranges is not enough, because they are shared by all Cloudflare customers ([Cloudflare docs](https://developers.cloudflare.com/fundamentals/reference/http-headers/#trust-visitor-ip-headers)).
 
 On Vercel, `'auto'` depends on the [`VERCEL` system environment variable](https://vercel.com/docs/environment-variables/system-environment-variables#vercel); with system environment variables disabled, use `'vercel'`.
