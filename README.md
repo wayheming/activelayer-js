@@ -90,7 +90,7 @@ export function ContactForm() {
 
 Render `<ContactForm />` from `app/contact/page.tsx`.
 
-**This example needs React 19 (Next.js 15 or later).** `useActionState` does not exist in React 18. On Next.js 14, bind the action to the form directly and end it with a `redirect()`: the [`@activelayer/next` README](packages/next#nextjs-14-and-react-18-a-direct-action-and-a-redirect) has that version in full.
+**This example needs React 19 (Next.js 15 or later).** `useActionState` does not exist in React 18. On Next.js 14, bind the action to the form directly and end it with a `redirect()`, and leave `<ActiveLayerSignals />` out, which is not supported on Next.js 14 yet ([#8](https://github.com/wayheming/activelayer-js/issues/8)): the [`@activelayer/next` README](packages/next#nextjs-14-and-react-18-a-direct-action-and-a-redirect) has that version in full.
 
 For Express, see [`@activelayer/express`](packages/express). For anything else that runs JavaScript on the server, see [`@activelayer/core`](packages/core). Complete apps are in [`examples/`](examples).
 

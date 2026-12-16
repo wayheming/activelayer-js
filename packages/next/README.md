@@ -7,7 +7,7 @@
 - `safeParseNotSpam()` and `notSpam()` for Zod schemas.
 - `<ActiveLayerSignals />`, a client component that adds invisible bot signals to a form.
 
-For the App Router. Built and tested against Next.js 16; Next.js 14 and 15 are supported. It only uses `fetch`, so it runs on both the Node.js and the Edge runtime.
+For the App Router. Built and tested against Next.js 16; Next.js 15 is supported. On Next.js 14 the check in a Server Action works, but **the `<ActiveLayerSignals />` component is not supported on Next.js 14 yet** ([#8](https://github.com/wayheming/activelayer-js/issues/8)). It only uses `fetch`, so it runs on both the Node.js and the Edge runtime.
 
 ## Install
 
@@ -103,7 +103,9 @@ Render `<ContactForm />` from `app/contact/page.tsx`. React resets a form when i
 
 ### Next.js 14 and React 18: a direct action and a redirect
 
-This version works on every supported Next.js version, React 19 included. An action that is bound straight to `<form action={send}>` has to return nothing, so it ends in a [`redirect()`](https://nextjs.org/docs/app/api-reference/functions/redirect) for both outcomes, and the page shows the error from the query string.
+**`<ActiveLayerSignals />` is not supported on Next.js 14 yet**: there the import comes back `undefined` and the page fails with a `500` ([#8](https://github.com/wayheming/activelayer-js/issues/8)). So this example leaves the component out and does not set `expectSignals`; submissions are checked on their content, IP address and user agent. On Next.js 15 and later the same example works, and you can add the component and `expectSignals: true` as in the React 19 example.
+
+An action that is bound straight to `<form action={send}>` has to return nothing, so it ends in a [`redirect()`](https://nextjs.org/docs/app/api-reference/functions/redirect) for both outcomes, and the page shows the error from the query string.
 
 ```ts
 // app/contact/actions.ts
@@ -117,7 +119,6 @@ export async function send(formData: FormData): Promise<void> {
     fields: { name: 'name', email: 'email', message: 'message' },
     type: 'form',
     formId: 'contact',
-    expectSignals: true,
   });
 
   if (result.isSpam) {
@@ -131,7 +132,6 @@ export async function send(formData: FormData): Promise<void> {
 
 ```tsx
 // app/contact/page.tsx
-import { ActiveLayerSignals } from '@activelayer/next/client';
 import { send } from './actions';
 
 type Props = {
@@ -148,7 +148,6 @@ export default async function ContactPage({ searchParams }: Props) {
       <input name="name" />
       <input name="email" type="email" required />
       <textarea name="message" required />
-      <ActiveLayerSignals />
       <button type="submit">Send</button>
     </form>
   );
@@ -296,6 +295,8 @@ For both:
 - Options: everything `checkSubmission()` takes, plus `message` for the spam message and `onResult(result)` to get the `detectionId`.
 
 ## Signals
+
+Not supported on Next.js 14 yet ([#8](https://github.com/wayheming/activelayer-js/issues/8)): use it on Next.js 15 and later.
 
 `<ActiveLayerSignals />` renders three off-screen fields inside your form and fills them in: a honeypot, behavioral signals (timings and counts, never what was typed) and environment signals. They make detection considerably better, and visitors never see them.
 

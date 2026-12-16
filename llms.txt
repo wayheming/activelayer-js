@@ -99,6 +99,8 @@ The action returns the submitted `values` and the fields take them as `defaultVa
 
 ### Next.js 14 and React 18 (also works on React 19): a direct action and a redirect
 
+`<ActiveLayerSignals />` is not supported on Next.js 14 yet (the import is `undefined` there and the page returns a 500: https://github.com/wayheming/activelayer-js/issues/8). On Next.js 14 do not render it and do not set `expectSignals`. On Next.js 15 and later, add both as in the React 19 version.
+
 An action bound straight to `<form action={send}>` must return nothing. It ends in `redirect()` for both outcomes and the page shows the error from the query string.
 
 ```ts
@@ -113,7 +115,6 @@ export async function send(formData: FormData): Promise<void> {
     fields: { name: 'name', email: 'email', message: 'message' },
     type: 'form',
     formId: 'contact',
-    expectSignals: true,
   });
 
   if (result.isSpam) {
@@ -127,7 +128,6 @@ export async function send(formData: FormData): Promise<void> {
 
 ```tsx
 // app/contact/page.tsx
-import { ActiveLayerSignals } from '@activelayer/next/client';
 import { send } from './actions';
 
 type Props = {
@@ -144,7 +144,6 @@ export default async function ContactPage({ searchParams }: Props) {
       <input name="name" />
       <input name="email" type="email" required />
       <textarea name="message" required />
-      <ActiveLayerSignals />
       <button type="submit">Send</button>
     </form>
   );
@@ -155,7 +154,7 @@ Also add `app/contact/thanks/page.tsx`. To keep the typed values on React 18, us
 
 ### Notes for both
 
-- `<ActiveLayerSignals />` must be inside the `<form>`. It is a client component and can be rendered from a server component.
+- `<ActiveLayerSignals />` must be inside the `<form>`. It is a client component and can be rendered from a server component. Next.js 15 and later only.
 - Set `expectSignals: true` only on forms that render `<ActiveLayerSignals />`.
 - `checkSubmission()` reads the IP address and user agent from `headers()`. It must be called during a request.
 - Self-hosted (not Vercel): add `trustedProxy` (rule 6), or the check carries no visitor IP.
@@ -177,7 +176,7 @@ export const POST = withActiveLayer(
 );
 ```
 
-Spam gets a `422` response and the handler does not run. The request body is still unread when the handler runs. When the client sends JSON, add the signals to the body: `{ ...data, ...(await collectSignals(form)) }` with `collectSignals` from `@activelayer/signals`.
+Spam gets a `422` response and the handler does not run. The request body is still unread when the handler runs. When the client sends JSON, first run `npm install @activelayer/signals` (the app must depend on it itself to import it), then add the signals to the body: `{ ...data, ...(await collectSignals(form)) }` with `collectSignals` from `@activelayer/signals`.
 
 ## Next.js: Zod
 
