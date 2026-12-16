@@ -5,10 +5,9 @@ import express from 'express';
 
 const app = express();
 
-// Say what sits in front of the app, so the visitor's IP address is right.
-// A wrong client IP is the most likely cause of false positives.
-//   app.set('trust proxy', 1)       one reverse proxy of your own
-//   protect({ trustedProxy: 'cloudflare' })   behind Cloudflare
+// The visitor's IP address comes from req.ip, so Express' own `trust proxy`
+// setting decides. No forwarding header is believed unless you say so:
+//   app.set('trust proxy', 1)   one reverse proxy of your own in front
 // This example is reached directly, so the default (the socket address) is right.
 
 // The standalone signals script, served from the installed package.

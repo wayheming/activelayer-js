@@ -1,4 +1,11 @@
-export { attach, autoAttach, collectSignals, getEnvironmentDetector, getHandle } from './attach';
+export {
+  applyHidingStyle,
+  attach,
+  autoAttach,
+  collectSignals,
+  getEnvironmentDetector,
+  getHandle,
+} from './attach';
 export type { AttachOptions, AutoAttachOptions, SignalsHandle } from './attach';
 export {
   BehavioralCollector,
@@ -10,14 +17,16 @@ export { EnvironmentDetector } from './environment/detector';
 export {
   FIELD_CLASSES,
   FIELD_NAMES,
+  HIDING_DECLARATIONS,
   HIDING_STYLE,
   HIDING_STYLE_OBJECT,
   HONEYPOT_LABEL,
+  OFFSCREEN_CLASS,
   SIGNAL_KINDS,
   WRAPPER_CLASSES,
   renderFieldsHtml,
 } from './fields';
-export type { FieldSelection, SignalFieldValues, SignalKind } from './fields';
+export type { FieldSelection, RenderFieldsOptions, SignalFieldValues, SignalKind } from './fields';
 export type {
   BehavioralSignals,
   CollectionError,

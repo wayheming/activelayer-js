@@ -3,7 +3,9 @@ import {
   FIELD_NAMES,
   HIDING_STYLE_OBJECT,
   HONEYPOT_LABEL,
+  OFFSCREEN_CLASS,
   WRAPPER_CLASSES,
+  applyHidingStyle,
   attach,
 } from '@activelayer/signals';
 import { useEffect, useRef, type CSSProperties, type ReactElement } from 'react';
@@ -15,9 +17,16 @@ export interface ActiveLayerSignalsProps {
   behavioral?: boolean;
   /** Render and collect the environment signals field. Default `true`. */
   environment?: boolean;
+  /**
+   * Hide the fields with an inline style as well as with the CSS class.
+   * Default `true`. Set it to `false` when your Content Security Policy
+   * blocks inline styles, and import `@activelayer/next/styles.css` in your
+   * root layout.
+   */
+  inlineStyle?: boolean;
 }
 
-const hidden: CSSProperties = HIDING_STYLE_OBJECT;
+const hiddenStyle: CSSProperties = HIDING_STYLE_OBJECT;
 
 /**
  * Renders the ActiveLayer signal fields and fills them in. Put it anywhere
@@ -38,10 +47,20 @@ export function ActiveLayerSignals({
   honeypot = true,
   behavioral = true,
   environment = true,
+  inlineStyle = true,
 }: ActiveLayerSignalsProps): ReactElement {
   const ref = useRef<HTMLDivElement>(null);
+  // The class is styled by styles.css; the inline style is the fallback for
+  // apps that do not import it.
+  const hidden = inlineStyle ? hiddenStyle : undefined;
 
   useEffect(() => {
+    // Set through the CSSOM, which a Content Security Policy allows even
+    // when it blocked the inline style of the server-rendered markup.
+    if (ref.current) {
+      applyHidingStyle(ref.current);
+    }
+
     const form = ref.current ? ref.current.closest('form') : null;
     if (!form) {
       if (process.env.NODE_ENV !== 'production') {
@@ -56,9 +75,15 @@ export function ActiveLayerSignals({
   }, [honeypot, behavioral, environment]);
 
   return (
-    <div ref={ref} aria-hidden="true" style={hidden} data-activelayer-signals="">
+    <div
+      ref={ref}
+      aria-hidden="true"
+      className={OFFSCREEN_CLASS}
+      style={hidden}
+      data-activelayer-signals=""
+    >
       {environment ? (
-        <div className={WRAPPER_CLASSES.environment} style={hidden}>
+        <div className={`${WRAPPER_CLASSES.environment} ${OFFSCREEN_CLASS}`} style={hidden}>
           <input
             type="text"
             name={FIELD_NAMES.environment}
@@ -70,7 +95,7 @@ export function ActiveLayerSignals({
         </div>
       ) : null}
       {behavioral ? (
-        <div className={WRAPPER_CLASSES.behavioral} style={hidden}>
+        <div className={`${WRAPPER_CLASSES.behavioral} ${OFFSCREEN_CLASS}`} style={hidden}>
           <input
             type="text"
             name={FIELD_NAMES.behavioral}
@@ -82,7 +107,7 @@ export function ActiveLayerSignals({
         </div>
       ) : null}
       {honeypot ? (
-        <div className={WRAPPER_CLASSES.honeypot} style={hidden}>
+        <div className={`${WRAPPER_CLASSES.honeypot} ${OFFSCREEN_CLASS}`} style={hidden}>
           <label>
             {HONEYPOT_LABEL}
             <input

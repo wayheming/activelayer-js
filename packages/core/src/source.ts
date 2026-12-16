@@ -4,9 +4,13 @@
  */
 export type SubmissionSource = FormData | URLSearchParams | Record<string, unknown>;
 
-function isGetter(
-  source: unknown,
-): source is { get(name: string): unknown; has(name: string): boolean } {
+import { ActiveLayerError } from './errors';
+
+function isGetter(source: unknown): source is {
+  get(name: string): unknown;
+  has(name: string): boolean;
+  getAll?: (name: string) => unknown[];
+} {
   return (
     typeof source === 'object' &&
     source !== null &&
@@ -15,14 +19,29 @@ function isGetter(
   );
 }
 
-/** Read one field. Returns `undefined` when the submission does not contain it. */
+/**
+ * Read one field. Returns `undefined` when the submission does not contain it.
+ *
+ * A field that `FormData` or `URLSearchParams` holds more than once is
+ * returned as the list of all its values, never as just the first one, so a
+ * repeated field cannot go unnoticed.
+ */
 export function readField(source: SubmissionSource | null | undefined, name: string): unknown {
   if (!source || typeof source !== 'object') {
     return undefined;
   }
 
   if (isGetter(source)) {
-    return source.has(name) ? source.get(name) : undefined;
+    if (!source.has(name)) {
+      return undefined;
+    }
+    if (typeof source.getAll === 'function') {
+      const all = source.getAll(name);
+      if (all.length > 1) {
+        return all;
+      }
+    }
+    return source.get(name);
   }
 
   const record = source as Record<string, unknown>;
@@ -83,6 +102,36 @@ export interface ExtractedFields {
   websiteUrl?: string;
 }
 
+/**
+ * Read a field that must hold a single value. A field that was submitted
+ * more than once, or as a list or object, is refused: frameworks disagree on
+ * which value of a repeated field they keep (the first, the last, a list),
+ * so checking one of them would say nothing about the one that gets used.
+ */
+function readSingle(source: SubmissionSource, name: string): string | undefined {
+  const value = readField(source, name);
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  throw invalidField(name, Array.isArray(value));
+}
+
+/** The error for a field that does not hold a single value. */
+export function invalidField(name: string, repeated: boolean): ActiveLayerError {
+  return new ActiveLayerError(
+    'invalid_field',
+    repeated
+      ? `ActiveLayer: the field "${name}" was submitted more than once.`
+      : `ActiveLayer: the field "${name}" must be a single value.`,
+  );
+}
+
 function join(
   source: SubmissionSource,
   names: string | string[] | false | undefined,
@@ -95,7 +144,7 @@ function join(
   const list = names === undefined ? (fallback ? [fallback] : []) : ([] as string[]).concat(names);
   const parts: string[] = [];
   for (const name of list) {
-    const text = readText(source, name);
+    const text = readSingle(source, name);
     if (text !== undefined && text.trim() !== '') {
       parts.push(text.trim());
     }
@@ -103,7 +152,12 @@ function join(
   return parts.length > 0 ? parts.join(separator) : undefined;
 }
 
-/** Pull the checked values out of a submission according to a field map. */
+/**
+ * Pull the checked values out of a submission according to a field map.
+ *
+ * Throws an `ActiveLayerError` with the code `invalid_field` when a mapped
+ * field was submitted more than once, or as a list or object.
+ */
 export function extractFields(source: SubmissionSource, fields: FieldMap = {}): ExtractedFields {
   const out: ExtractedFields = {};
   const email = join(source, fields.email, 'email', ' ');

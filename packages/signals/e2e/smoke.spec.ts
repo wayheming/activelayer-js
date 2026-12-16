@@ -10,9 +10,9 @@ type Posted = Record<string, string>;
 async function fillAndSubmit(page: Page): Promise<Posted> {
   await page.mouse.move(40, 40);
   await page.mouse.move(120, 90, { steps: 8 });
-  await page.locator('input[name="email"]').click();
+  await page.locator('#contact input[name="email"]').click();
   await page.keyboard.type('jane@example.com', { delay: 15 });
-  await page.locator('textarea[name="message"]').click();
+  await page.locator('#contact textarea[name="message"]').click();
   await page.keyboard.type('Hello there', { delay: 15 });
 
   const [response] = await Promise.all([
@@ -125,4 +125,62 @@ test('a bot that fills in the honeypot is visible in the posted fields', async (
   ]);
   const posted = (await response.json()) as Posted;
   expect(posted[HONEYPOT]).toBe('bot@example.com');
+});
+
+test.describe("a Content Security Policy that blocks inline styles (style-src 'self')", () => {
+  const WRAPPERS = '.activelayer-hp-wrap, .activelayer-behavioral-wrap, .activelayer-env-wrap';
+
+  /** Every wrapper in the form is positioned off screen and takes up one pixel. */
+  async function expectOffScreen(page: Page, form: string): Promise<void> {
+    const boxes = await page.locator(`${form} :is(${WRAPPERS})`).evaluateAll((elements) =>
+      elements.map((element) => {
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return { right: rect.right, width: rect.width, position: style.position };
+      }),
+    );
+    expect(boxes).toHaveLength(3);
+    for (const box of boxes) {
+      expect(box.position).toBe('absolute');
+      expect(box.right).toBeLessThan(0);
+      expect(box.width).toBe(1);
+    }
+    await expect(page.locator(`${form} input[name="${HONEYPOT}"]`)).not.toBeInViewport();
+  }
+
+  test('the stylesheet keeps server-rendered fields off screen without any script', async ({
+    page,
+  }) => {
+    const blocked: string[] = [];
+    page.on('console', (message) => {
+      if (message.text().includes('Content Security Policy')) blocked.push(message.text());
+    });
+
+    await page.goto('/csp-stylesheet.html');
+    await expectOffScreen(page, '#contact');
+    // Nothing on the page needed an inline style.
+    expect(blocked).toEqual([]);
+  });
+
+  test('the script hides fields whose inline style was blocked, and the ones it creates', async ({
+    page,
+  }) => {
+    const blocked: string[] = [];
+    page.on('console', (message) => {
+      if (message.text().includes('Content Security Policy')) blocked.push(message.text());
+    });
+
+    await page.goto('/csp-script.html');
+    await expect(page.locator(`#injected input[name="${HONEYPOT}"]`)).toBeAttached();
+
+    // The policy really did block the inline styles of the server-rendered markup...
+    expect(blocked.filter((text) => text.includes('style')).length).toBeGreaterThan(0);
+    // ...and both forms are hidden all the same.
+    await expectOffScreen(page, '#contact');
+    await expectOffScreen(page, '#injected');
+
+    const posted = await fillAndSubmit(page);
+    expect(posted[HONEYPOT]).toBe('');
+    expect(JSON.parse(posted[BEHAVIORAL] ?? '')).toHaveProperty('keypress_count');
+  });
 });

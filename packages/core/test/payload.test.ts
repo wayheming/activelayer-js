@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import type { ActiveLayerError } from '../src/errors';
 import { LIMITS, buildCheckPayload, normalizeWebsiteUrl, toUnixSeconds } from '../src/payload';
 import { extractFields, readField } from '../src/source';
+import { toWellFormed, truncate } from '../src/text';
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
 
@@ -183,7 +185,7 @@ describe('extractFields', () => {
     expect(extractFields(form)).toEqual({ email: 'jane@example.com', name: 'Jane', message: 'Hi' });
   });
 
-  it('reads nested bodies by dot path and skips files and blanks', () => {
+  it('reads nested bodies by dot path and skips blanks', () => {
     const body = { user: { email: 'a@b.co', name: '  ' }, text: 'Hello', site: 'b.co' };
     expect(
       extractFields(body, {
@@ -193,10 +195,58 @@ describe('extractFields', () => {
         websiteUrl: 'site',
       }),
     ).toEqual({ email: 'a@b.co', message: 'Hello', websiteUrl: 'b.co' });
+  });
 
-    const form = new FormData();
-    form.set('message', new Blob(['x']));
-    expect(extractFields(form)).toEqual({});
+  describe('a field that is not a single value', () => {
+    const invalid = (run: () => unknown): string | undefined => {
+      try {
+        run();
+      } catch (error) {
+        return (error as ActiveLayerError).code;
+      }
+      return undefined;
+    };
+
+    it('refuses a field that form data holds more than once', () => {
+      const form = new FormData();
+      form.append('email', 'jane@example.com');
+      form.append('message', 'A harmless hello');
+      form.append('message', 'Buy cheap pills');
+      expect(invalid(() => extractFields(form))).toBe('invalid_field');
+      // The first and the last value are both visible to the caller.
+      expect(readField(form, 'message')).toEqual(['A harmless hello', 'Buy cheap pills']);
+      expect(readField(form, 'email')).toBe('jane@example.com');
+
+      const params = new URLSearchParams('message=one&message=two');
+      expect(invalid(() => extractFields(params))).toBe('invalid_field');
+    });
+
+    it('refuses a list or an object in a parsed body', () => {
+      // What express.urlencoded() makes of a repeated field.
+      expect(invalid(() => extractFields({ message: ['one', 'two'] }))).toBe('invalid_field');
+      expect(invalid(() => extractFields({ message: ['one'] }))).toBe('invalid_field');
+      expect(invalid(() => extractFields({ email: { a: 'b' } }))).toBe('invalid_field');
+      expect(invalid(() => extractFields({ name: ['A'] }, { name: ['first', 'name'] }))).toBe(
+        'invalid_field',
+      );
+    });
+
+    it('refuses a file in a mapped field', () => {
+      const form = new FormData();
+      form.set('message', new Blob(['x']));
+      expect(invalid(() => extractFields(form))).toBe('invalid_field');
+    });
+
+    it('leaves fields that are not mapped alone', () => {
+      const form = new FormData();
+      form.append('message', 'Hello');
+      form.append('topic', 'a');
+      form.append('topic', 'b');
+      expect(extractFields(form)).toEqual({ message: 'Hello' });
+      expect(extractFields({ message: 'Hello', email: null, tags: ['a', 'b'] })).toEqual({
+        message: 'Hello',
+      });
+    });
   });
 
   it('can switch a field off', () => {
@@ -206,5 +256,65 @@ describe('extractFields', () => {
   it('does not read inherited properties', () => {
     expect(readField({}, 'constructor')).toBeUndefined();
     expect(readField({ a: {} }, 'a.constructor')).toBeUndefined();
+  });
+});
+
+describe('length limits and Unicode', () => {
+  const emoji = '\u{1F600}'; // two UTF-16 code units
+
+  it('drops a character that straddles the limit instead of cutting it in half', () => {
+    // The pair occupies positions 254 and 255: only its first half would fit.
+    const name = 'a'.repeat(LIMITS.name - 1) + emoji + 'tail';
+    const payload = buildCheckPayload({ name });
+    expect(payload.name).toBe('a'.repeat(LIMITS.name - 1));
+    expect(toWellFormed(payload.name ?? '')).toBe(payload.name);
+  });
+
+  it('keeps a character that ends exactly at the limit', () => {
+    const name = 'a'.repeat(LIMITS.name - 2) + emoji + 'tail';
+    expect(buildCheckPayload({ name }).name).toBe('a'.repeat(LIMITS.name - 2) + emoji);
+  });
+
+  it('applies to the message, the user agent and context values', () => {
+    const payload = buildCheckPayload({
+      message: 'm'.repeat(LIMITS.message - 1) + emoji,
+      userAgent: 'u'.repeat(LIMITS.userAgent - 1) + emoji,
+      context: { formName: 'f'.repeat(999) + emoji, custom: 'c'.repeat(499) + emoji },
+    });
+    expect(payload.message).toBe('m'.repeat(LIMITS.message - 1));
+    expect(payload.user_agent).toBe('u'.repeat(LIMITS.userAgent - 1));
+    expect(payload.context).toMatchObject({ form_name: 'f'.repeat(999), custom: 'c'.repeat(499) });
+  });
+
+  it('produces JSON without a lone surrogate escape', () => {
+    const body = JSON.stringify(
+      buildCheckPayload({
+        name: 'a'.repeat(LIMITS.name - 1) + emoji,
+        message: 'broken \uD83D input',
+      }),
+    );
+    expect(body).not.toMatch(/\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f])/i);
+    expect(body).not.toMatch(/(?<!\\ud[89ab][0-9a-f]{2})\\ud[c-f][0-9a-f]{2}/i);
+    expect((JSON.parse(body) as { message: string }).message).toBe('broken \uFFFD input');
+  });
+});
+
+describe('truncate', () => {
+  it('leaves short text alone and never returns more than the limit', () => {
+    expect(truncate('abc', 5)).toBe('abc');
+    expect(truncate('abcdef', 5)).toBe('abcde');
+    expect(truncate('abc', 0)).toBe('');
+  });
+
+  it('does not split a surrogate pair', () => {
+    expect(truncate('ab\u{1F600}', 3)).toBe('ab');
+    expect(truncate('ab\u{1F600}', 4)).toBe('ab\u{1F600}');
+    expect(truncate('\u{1F600}', 1)).toBe('');
+  });
+
+  it('replaces lone surrogates, wherever they are', () => {
+    expect(truncate('a\uD83Db', 10)).toBe('a\uFFFDb');
+    expect(truncate('a\uDE00b', 10)).toBe('a\uFFFDb');
+    expect(toWellFormed('\u{1F600}')).toBe('\u{1F600}');
   });
 });

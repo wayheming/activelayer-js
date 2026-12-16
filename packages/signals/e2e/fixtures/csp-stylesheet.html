@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Strict style-src, stylesheet, no script</title>
+    <!-- Served with a Content-Security-Policy that blocks inline styles. -->
+    <link rel="stylesheet" href="/activelayer-signals.css" />
+  </head>
+  <body>
+    <!-- renderFieldsHtml({ inlineStyle: false }): the stylesheet alone keeps the fields off screen. -->
+    <form id="contact" method="post" action="/submit">
+      <label>Email <input name="email" type="email" /></label>
+      <label>Message <textarea name="message"></textarea></label>
+      <div class="activelayer-env-wrap activelayer-offscreen" aria-hidden="true">
+        <input
+          type="text"
+          name="activelayer_env_signals"
+          value=""
+          class="activelayer-env-signals"
+          autocomplete="off"
+          tabindex="-1"
+        />
+      </div>
+      <div class="activelayer-behavioral-wrap activelayer-offscreen" aria-hidden="true">
+        <input
+          type="text"
+          name="activelayer_behavioral_signals"
+          value=""
+          class="activelayer-behavioral-signals"
+          autocomplete="off"
+          tabindex="-1"
+        />
+      </div>
+      <div class="activelayer-hp-wrap activelayer-offscreen" aria-hidden="true">
+        <label class="activelayer-sr-only">Leave this field empty</label
+        ><input
+          type="email"
+          name="al_hp_email"
+          value=""
+          class="activelayer-hp-field"
+          autocomplete="off"
+          tabindex="-1"
+        />
+      </div>
+      <button type="submit">Send</button>
+    </form>
+  </body>
+</html>

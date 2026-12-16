@@ -36,6 +36,43 @@ describe('<ActiveLayerSignals />', () => {
     expect(html).toContain('tabindex="-1"');
   });
 
+  it('hides the fields with a class and, by default, an inline style', () => {
+    const html = renderToString(
+      <form>
+        <ActiveLayerSignals />
+      </form>,
+    );
+    expect(html.match(/activelayer-offscreen/g)).toHaveLength(4);
+    expect(html).toContain('style="position:absolute');
+  });
+
+  it('renders no inline style with inlineStyle={false}, for a strict style-src', () => {
+    const html = renderToString(
+      <form>
+        <ActiveLayerSignals inlineStyle={false} />
+      </form>,
+    );
+    expect(html).not.toContain('style=');
+    expect(html.match(/activelayer-offscreen/g)).toHaveLength(4);
+    expect(html).toContain('class="activelayer-hp-wrap activelayer-offscreen"');
+  });
+
+  it('hides the fields through the CSSOM once it runs, which a CSP does not block', async () => {
+    await act(async () => {
+      root.render(
+        <form>
+          <ActiveLayerSignals inlineStyle={false} />
+        </form>,
+      );
+    });
+    const wrappers = container.querySelectorAll<HTMLElement>('.activelayer-offscreen');
+    expect(wrappers).toHaveLength(4);
+    for (const wrapper of wrappers) {
+      expect(wrapper.style.getPropertyValue('position')).toBe('absolute');
+      expect(wrapper.style.getPropertyPriority('left')).toBe('important');
+    }
+  });
+
   it('attaches the collector to the surrounding form and fills the fields in', async () => {
     await act(async () => {
       root.render(

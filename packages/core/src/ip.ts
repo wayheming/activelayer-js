@@ -1,24 +1,32 @@
 /**
  * Client IP resolution.
  *
- * The IP address is one of the inputs of a spam check, and a wrong one (the
- * address of your own proxy or load balancer instead of the visitor's) is the
- * most likely cause of false positives. Which header holds the real address
- * depends on what sits in front of your app, so say so with `trustedProxy`.
+ * The IP address is one of the inputs of a spam check. Two things can go
+ * wrong with it: the address of your own proxy is sent instead of the
+ * visitor's, or a header the visitor wrote is believed. A request header is
+ * only evidence of the visitor's address when something you trust wrote it,
+ * so nothing is read from forwarding headers unless you say what sits in
+ * front of the app with `trustedProxy`.
  */
 
 /**
- * What sits in front of the app, and therefore which header to believe.
+ * What sits in front of the app, and therefore what to believe.
  *
- * - `'auto'` (default): best effort for common setups. Convenient, but it
- *   reads headers a client can forge when no proxy overwrites them.
- * - `'vercel'`: the app runs on Vercel.
- * - `'cloudflare'`: every request reaches the app through Cloudflare.
+ * - `'auto'` (default): on Vercel, the address Vercel reports. Anywhere else,
+ *   the address of the TCP peer (`remoteAddress`) and no header at all.
+ * - `'vercel'`: the app runs on Vercel, which overwrites its forwarding
+ *   headers on every request.
+ * - `'cloudflare'`: read `cf-connecting-ip`. Only use it when requests can
+ *   reach the app through your Cloudflare zone and no other way: a Cloudflare
+ *   Tunnel with no public access to the origin, or Authenticated Origin Pulls
+ *   with a certificate of your zone or hostname. Without that, anyone who
+ *   finds the origin can send the header themselves. Allowing Cloudflare's IP
+ *   ranges is not enough, because they are shared by all Cloudflare customers.
  * - a number `n`: there are `n` reverse proxies you control in front of the
  *   app, each appending to `x-forwarded-for` (the meaning of Express'
- *   numeric `trust proxy`).
- * - `{ header }`: your proxy puts the client address in this header.
- * - `'none'`: the app is reached directly; only the socket address is used.
+ *   numeric `trust proxy`). The app must not be reachable around them.
+ * - `{ header }`: your proxy overwrites this header with the client address.
+ * - `'none'`: the app is reached directly; only the peer address is used.
  */
 export type TrustedProxy = 'auto' | 'vercel' | 'cloudflare' | 'none' | number | { header: string };
 
@@ -158,15 +166,35 @@ function first(headers: HeadersLike, name: string): string | null {
   return parseList(readHeader(headers, name))[0] ?? null;
 }
 
+/** Vercel sets `VERCEL=1` in its build and runtime environment. */
 function runsOnVercel(): boolean {
-  return typeof process !== 'undefined' && !!process.env && !!process.env.VERCEL;
+  try {
+    return typeof process !== 'undefined' && !!process.env && process.env.VERCEL === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Vercel overwrites these on every request, so a visitor cannot set them. */
+function fromVercel(headers: HeadersLike): string | null {
+  return (
+    first(headers, 'x-vercel-forwarded-for') ??
+    first(headers, 'x-real-ip') ??
+    first(headers, 'x-forwarded-for')
+  );
 }
 
 /**
- * Work out the visitor's IP address from the request headers.
+ * Work out the visitor's IP address.
  *
- * Returns `null` when no address can be determined. In that case leave the
- * `ip` out of the check rather than guessing.
+ * By default no forwarding header is trusted: the result is the peer address
+ * (`remoteAddress`), or the address Vercel reports when the app runs there.
+ * Headers such as `x-forwarded-for` and `cf-connecting-ip` are only read when
+ * `trustedProxy` says that a proxy of yours writes them.
+ *
+ * Returns `null` when no address can be determined. Leave the `ip` out of the
+ * check in that case rather than guessing. The API then uses the address the
+ * check itself came from, which is your server, for every visitor.
  */
 export function resolveClientIp(
   headers: HeadersLike,
@@ -184,17 +212,13 @@ export function resolveClientIp(
   }
 
   if (trusted === 'vercel') {
-    return (
-      first(headers, 'x-vercel-forwarded-for') ??
-      first(headers, 'x-real-ip') ??
-      first(headers, 'x-forwarded-for') ??
-      remote
-    );
+    return fromVercel(headers) ?? remote;
   }
 
   if (typeof trusted === 'number') {
     // Each trusted proxy appended the address it received the request from,
-    // so the client is `n` entries from the right.
+    // so the client is `n` entries from the right. Entries further left were
+    // written by the client and are ignored.
     const hops = Math.floor(trusted);
     if (!Number.isFinite(hops) || hops < 0) {
       return remote;
@@ -210,20 +234,10 @@ export function resolveClientIp(
     return first(headers, String(trusted.header).toLowerCase()) ?? remote;
   }
 
-  // 'auto'
+  // 'auto': a platform that overwrites its headers, or the peer. Never a
+  // header that a visitor could have written.
   if (runsOnVercel()) {
-    return (
-      first(headers, 'x-vercel-forwarded-for') ??
-      first(headers, 'x-real-ip') ??
-      first(headers, 'x-forwarded-for') ??
-      remote
-    );
+    return fromVercel(headers) ?? remote;
   }
-  if (readHeader(headers, 'cf-ray')) {
-    const cloudflare = first(headers, 'cf-connecting-ip');
-    if (cloudflare) {
-      return cloudflare;
-    }
-  }
-  return first(headers, 'x-forwarded-for') ?? first(headers, 'x-real-ip') ?? remote;
+  return remote;
 }

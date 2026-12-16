@@ -6,6 +6,10 @@ import { activelayer } from '@/lib/activelayer';
  * Accepts a form post or a JSON body. Spam is answered with a 422 before this
  * handler runs; the third argument holds the result of the check.
  *
+ * A request that repeats one of the checked fields (two `message` values,
+ * say) is answered with the same 422: the check refuses it, so the values
+ * read below are the ones that were checked.
+ *
  *   curl -X POST localhost:3000/api/contact \
  *     -H 'content-type: application/json' \
  *     -d '{"email":"jane@example.com","message":"Hello"}'

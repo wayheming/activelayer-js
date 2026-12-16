@@ -1,6 +1,6 @@
 {
   "name": "@activelayer/express",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "ActiveLayer spam protection middleware for Express, also usable from Fastify. No CAPTCHA.",
   "license": "MIT",
   "homepage": "https://activelayer.com",

@@ -233,6 +233,108 @@ describe('protect()', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  describe('a logging callback that fails', () => {
+    const failing: Record<string, () => unknown> = {
+      throws: () => {
+        throw new Error('logger down');
+      },
+      'returns a rejected promise': () => Promise.reject(new Error('logger down')),
+    };
+
+    for (const [how, onError] of Object.entries(failing)) {
+      it(`still runs the route when the missing-body warning ${how}`, async () => {
+        const unhandled = vi.fn();
+        process.on('unhandledRejection', unhandled);
+        const errorHandler = vi.fn();
+        try {
+          const app = express();
+          app.post('/contact', protect({ ...options, client: client(), onError }), ok);
+          app.use((error: Error, _req: Request, res: Response, _next: () => void) => {
+            errorHandler(error);
+            res.status(500).end();
+          });
+          const s = await listen(app);
+
+          const res = await send(s, '/contact', { body, headers: FORM });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+
+          expect(res.status).toBe(200);
+          expect(res.json()).toMatchObject({ activelayer: { failedOpen: true } });
+          expect(errorHandler).not.toHaveBeenCalled();
+          expect(unhandled).not.toHaveBeenCalled();
+        } finally {
+          process.off('unhandledRejection', unhandled);
+        }
+      });
+
+      it(`still fails open when the API is down and onError ${how}`, async () => {
+        fetchMock.mockImplementation(() => Promise.reject(new TypeError('fetch failed')));
+        const unhandled = vi.fn();
+        process.on('unhandledRejection', unhandled);
+        try {
+          const app = express();
+          app.post(
+            '/contact',
+            express.urlencoded({ extended: false }),
+            protect({ ...options, apiKey: 'test-key', fetch: fetchMock, onError }),
+            ok,
+          );
+          const s = await listen(app);
+
+          const res = await send(s, '/contact', { body, headers: FORM });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+
+          expect(res.status).toBe(200);
+          expect(res.json()).toMatchObject({ activelayer: { isSpam: false, failedOpen: true } });
+          expect(unhandled).not.toHaveBeenCalled();
+        } finally {
+          process.off('unhandledRejection', unhandled);
+        }
+      });
+    }
+  });
+
+  describe('repeated fields', () => {
+    const repeated = 'email=jane%40example.com&message=A+harmless+hello&message=Buy+cheap+pills';
+
+    it('rejects a form that repeats a checked field, whatever the body parser makes of it', async () => {
+      for (const extended of [false, true]) {
+        const route = vi.fn(ok);
+        const app = express();
+        app.post(
+          '/contact',
+          express.urlencoded({ extended }),
+          protect({ ...options, client: client() }),
+          route,
+        );
+        const s = await listen(app);
+
+        const res = await send(s, '/contact', { body: repeated, headers: FORM });
+
+        expect(res.status).toBe(422);
+        expect(route).not.toHaveBeenCalled();
+        expect(fetchMock).not.toHaveBeenCalled();
+        await new Promise((resolve) => s.close(resolve));
+        server = undefined;
+      }
+    });
+
+    it('with block: false flags the request with the reason', async () => {
+      const app = express();
+      app.post(
+        '/contact',
+        express.urlencoded({ extended: false }),
+        protect({ ...options, client: client(), block: false }),
+        ok,
+      );
+      const s = await listen(app);
+      const res = await send(s, '/contact', { body: repeated, headers: FORM });
+      expect(res.status).toBe(200);
+      expect(res.json()).toMatchObject({ activelayer: { isSpam: true, failedOpen: false } });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
   it('ignores requests that carry no submission', async () => {
     const app = express();
     app.use(protect({ ...options, client: client() }));
@@ -284,6 +386,8 @@ describe('protect()', () => {
       expect(await ipWith(() => {}, { trustedProxy: 'cloudflare' })).toBe('198.51.100.20');
       expect(await ipWith(() => {}, { trustedProxy: 2 })).toBe('203.0.113.7');
       expect(await ipWith(() => {}, { trustedProxy: 'none' })).toBe('127.0.0.1');
+      // 'auto' believes no forwarding header either.
+      expect(await ipWith(() => {}, { trustedProxy: 'auto' })).toBe('127.0.0.1');
     });
   });
 

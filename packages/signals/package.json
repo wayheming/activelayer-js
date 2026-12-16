@@ -1,6 +1,6 @@
 {
   "name": "@activelayer/signals",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Browser collector for the ActiveLayer honeypot, behavioral and environment signals. No CAPTCHA.",
   "license": "MIT",
   "homepage": "https://activelayer.com",
@@ -20,7 +20,8 @@
   "type": "module",
   "sideEffects": [
     "./dist/activelayer-signals.js",
-    "./dist/activelayer-signals.min.js"
+    "./dist/activelayer-signals.min.js",
+    "**/*.css"
   ],
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -49,6 +50,7 @@
       }
     },
     "./standalone": "./dist/activelayer-signals.min.js",
+    "./styles.css": "./dist/styles.css",
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },
@@ -62,7 +64,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node ../../scripts/clean.mjs dist && tsup",
+    "build": "node ../../scripts/clean.mjs dist && tsup && node ../../scripts/copy.mjs src/styles.css dist/styles.css dist/activelayer-signals.css",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test"
@@ -70,5 +72,6 @@
   "devDependencies": {
     "@playwright/test": "^1.66.0",
     "happy-dom": "^21.0.4"
-  }
+  },
+  "style": "./dist/styles.css"
 }

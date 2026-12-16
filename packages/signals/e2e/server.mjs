@@ -12,8 +12,14 @@ const files = {
   '/': ['fixtures/opt-in.html', 'text/html'],
   '/opt-in.html': ['fixtures/opt-in.html', 'text/html'],
   '/server-rendered.html': ['fixtures/server-rendered.html', 'text/html'],
+  '/csp-stylesheet.html': ['fixtures/csp-stylesheet.html', 'text/html'],
+  '/csp-script.html': ['fixtures/csp-script.html', 'text/html'],
   '/activelayer-signals.min.js': ['../dist/activelayer-signals.min.js', 'text/javascript'],
+  '/activelayer-signals.css': ['../dist/activelayer-signals.css', 'text/css'],
 };
+
+// A policy without 'unsafe-inline': inline styles and style attributes are blocked.
+const STRICT_CSP = "default-src 'self'; script-src 'self'; style-src 'self'";
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
@@ -35,7 +41,11 @@ createServer(async (req, res) => {
   }
   try {
     const content = await readFile(path.join(here, entry[0]));
-    res.writeHead(200, { 'content-type': entry[1] + '; charset=utf-8' });
+    const headers = { 'content-type': entry[1] + '; charset=utf-8' };
+    if (url.pathname.startsWith('/csp-')) {
+      headers['content-security-policy'] = STRICT_CSP;
+    }
+    res.writeHead(200, headers);
     res.end(content);
   } catch {
     res.writeHead(500).end('Run "pnpm build" first.');

@@ -1,11 +1,11 @@
 import {
   ActiveLayer,
-  buildSubmissionInput,
   resolveClientIp,
   type ActiveLayerOptions,
   type CheckResult,
   type CheckSubmissionOptions,
   type HeadersLike,
+  type RequestOptions,
   type SubmissionSource,
   type TrustedProxy,
 } from '@activelayer/core';
@@ -39,9 +39,14 @@ export interface ActiveLayerNextConfig extends Pick<
 > {
   /**
    * What sits in front of your app, so the visitor's IP address is read from
-   * the right header: `'vercel'`, `'cloudflare'`, a number of reverse proxies,
-   * `{ header }`, `'none'`, or `'auto'` (default). Set it explicitly in
-   * production: a wrong client IP is the most likely cause of false positives.
+   * a header that can be believed: `'vercel'`, `'cloudflare'`, a number of
+   * reverse proxies, `{ header }`, `'none'`, or `'auto'` (default).
+   *
+   * `'auto'` uses the address Vercel reports when the app runs on Vercel and
+   * trusts no header anywhere else. A self-hosted app therefore has to set
+   * this (or pass `ip`): Next.js does not expose the address of the
+   * connection, and without one the API falls back to the address of your
+   * server for every visitor.
    */
   trustedProxy?: TrustedProxy;
   /** Use this client instead of creating one from the other settings. */
@@ -98,6 +103,32 @@ function clientFor(config: ActiveLayerNextConfig): ActiveLayer {
   return client;
 }
 
+/** `timeoutMs` and `failOpen` of one call. They also apply when a shared `client` is used. */
+function requestOptions(options: ActiveLayerNextConfig): RequestOptions {
+  const out: RequestOptions = {};
+  if (options.timeoutMs !== undefined) out.timeoutMs = options.timeoutMs;
+  if (options.failOpen !== undefined) out.failOpen = options.failOpen;
+  return out;
+}
+
+let warnedAboutIp = false;
+
+/**
+ * Say once that the visitor's address is unknown. The check still runs, but
+ * the API then uses the address the check came from, which is this server.
+ */
+function warnAboutUnknownIp(): void {
+  if (warnedAboutIp) {
+    return;
+  }
+  warnedAboutIp = true;
+  console.warn(
+    "ActiveLayer: the visitor's IP address is unknown, so checks are made with the address of " +
+      'this server. Outside Vercel no forwarding header is trusted by default: set `trustedProxy` ' +
+      "to what sits in front of the app (for example 1 for one reverse proxy), or pass `ip`. Set `trustedProxy: 'none'` to silence this.",
+  );
+}
+
 function readHeader(headers: HeadersLike, name: string): string | null {
   if (typeof (headers as { get?: unknown }).get === 'function') {
     return (headers as { get(name: string): string | null }).get(name);
@@ -135,6 +166,9 @@ function submissionOptions(
     out.ip = options.ip;
   } else if (headers) {
     out.ip = resolveClientIp(headers, { trustedProxy: options.trustedProxy });
+    if (!out.ip && (options.trustedProxy === undefined || options.trustedProxy === 'auto')) {
+      warnAboutUnknownIp();
+    }
   }
 
   if (options.userAgent !== undefined) {
@@ -170,7 +204,11 @@ export async function checkSubmission(
   options: CheckOptions = {},
 ): Promise<CheckResult> {
   const headers = await requestHeaders(options);
-  return clientFor(options).checkSubmission(source, submissionOptions(options, headers));
+  return clientFor(options).checkSubmission(
+    source,
+    submissionOptions(options, headers),
+    requestOptions(options),
+  );
 }
 
 /** A Route Handler: `(request, context) => Response`. */
@@ -263,10 +301,7 @@ export function withActiveLayer<Context = unknown, Req extends Request = Request
       if (options.onSpam) {
         return options.onSpam(request, result);
       }
-      return Response.json(
-        { error: 'spam_detected', message: 'Your submission could not be accepted.' },
-        { status: 422 },
-      );
+      return Response.json({ error: 'spam_detected', message: SPAM_MESSAGE }, { status: 422 });
     }
 
     return handler(request, context, result);
@@ -294,6 +329,27 @@ export interface NotSpamOptions extends CheckOptions {
   onResult?: (result: CheckResult) => void;
 }
 
+/** Check data that already passed validation. The signals come from the raw submission. */
+async function checkParsed(data: unknown, options: NotSpamOptions): Promise<CheckResult> {
+  const headers = await requestHeaders(options);
+  const client = clientFor(options);
+  const fields = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
+
+  const submission = submissionOptions(options, headers);
+  // Zod drops the signal fields, so they are read from the raw submission.
+  if (options.formData) {
+    submission.signals = options.formData;
+  }
+  const result = await client.checkSubmission(fields, submission, requestOptions(options));
+
+  if (options.onResult) {
+    options.onResult(result);
+  }
+  return result;
+}
+
+const SPAM_MESSAGE = 'Your submission could not be accepted.';
+
 /**
  * A Zod refinement that fails when the parsed data is spam. Use it with
  * `.superRefine()` and parse with `safeParseAsync()` or `parseAsync()`.
@@ -306,8 +362,11 @@ export interface NotSpamOptions extends CheckOptions {
  * const parsed = await schema.safeParseAsync(Object.fromEntries(formData));
  * ```
  *
- * The check only runs when the fields themselves are valid, so malformed
- * input never costs an API call.
+ * With Zod 4 the check only runs when the fields themselves are valid, so
+ * malformed input never costs an API call. Zod 3 does not tell a refinement
+ * about earlier issues, and runs it even when a field failed a check such as
+ * `.email()` or `.min()`: with Zod 3 use {@link safeParseNotSpam}, which
+ * validates first and checks only data that parsed.
  */
 export function notSpam(
   options: NotSpamOptions = {},
@@ -317,33 +376,73 @@ export function notSpam(
       return;
     }
     // Zod 4 runs refinements even when a field failed. Invalid input is
-    // rejected anyway, so it is not worth a check.
+    // rejected anyway, so it is not worth a check. Zod 3 has no `issues`.
     if (Array.isArray(ctx.issues) && ctx.issues.length > 0) {
       return;
     }
 
-    const headers = await requestHeaders(options);
-    const input = buildSubmissionInput(
-      data as Record<string, unknown>,
-      submissionOptions(options, headers),
-    );
-    if (options.formData) {
-      input.signals = options.formData;
-    }
-
-    const result = await clientFor(options).check(input);
-    if (options.onResult) {
-      options.onResult(result);
-    }
+    const result = await checkParsed(data, options);
 
     if (result.isSpam) {
       ctx.addIssue({
         code: 'custom',
-        message: options.message ?? 'Your submission could not be accepted.',
+        message: options.message ?? SPAM_MESSAGE,
         path: options.path ?? [],
       });
     }
   };
+}
+
+/** A schema that can be parsed without throwing: any Zod 3 or Zod 4 schema. */
+export interface SafeParseSchemaLike<Output, Failure> {
+  safeParseAsync(
+    input: unknown,
+  ): Promise<{ success: true; data: Output } | { success: false; error: Failure }>;
+}
+
+export type SafeParseNotSpamResult<Output, Failure> =
+  /** The input is valid and not spam. */
+  | { success: true; spam: false; data: Output; result: CheckResult }
+  /** The input is invalid. It was not checked. */
+  | { success: false; spam: false; error: Failure; result: null }
+  /** The input is valid, and spam. */
+  | { success: false; spam: true; message: string; result: CheckResult };
+
+export type SafeParseNotSpamOptions = Omit<NotSpamOptions, 'path'>;
+
+/**
+ * Validate first, then check: the input is parsed with your schema, and only
+ * data that parsed is sent to ActiveLayer. Invalid input never costs a check,
+ * with any version of Zod.
+ *
+ * ```ts
+ * const schema = z.object({ email: z.string().email(), message: z.string().min(1) });
+ *
+ * const parsed = await safeParseNotSpam(schema, Object.fromEntries(formData), {
+ *   type: 'form',
+ *   formData,
+ * });
+ * if (!parsed.success) {
+ *   return parsed.spam ? { error: parsed.message } : { errors: parsed.error.flatten() };
+ * }
+ * // parsed.data is valid and not spam.
+ * ```
+ */
+export async function safeParseNotSpam<Output, Failure>(
+  schema: SafeParseSchemaLike<Output, Failure>,
+  input: unknown,
+  options: SafeParseNotSpamOptions = {},
+): Promise<SafeParseNotSpamResult<Output, Failure>> {
+  const parsed = await schema.safeParseAsync(input);
+  if (!parsed.success) {
+    return { success: false, spam: false, error: parsed.error, result: null };
+  }
+
+  const result = await checkParsed(parsed.data, options);
+  if (result.isSpam) {
+    return { success: false, spam: true, message: options.message ?? SPAM_MESSAGE, result };
+  }
+  return { success: true, spam: false, data: parsed.data, result };
 }
 
 /**
@@ -365,6 +464,7 @@ export function createActiveLayer(config: ActiveLayerNextConfig = {}): {
   checkSubmission: typeof checkSubmission;
   withActiveLayer: typeof withActiveLayer;
   notSpam: typeof notSpam;
+  safeParseNotSpam: typeof safeParseNotSpam;
 } {
   const client = clientFor(config);
   const shared: ActiveLayerNextConfig = { client };
@@ -375,5 +475,7 @@ export function createActiveLayer(config: ActiveLayerNextConfig = {}): {
     checkSubmission: (source, options = {}) => checkSubmission(source, { ...shared, ...options }),
     withActiveLayer: (handler, options = {}) => withActiveLayer(handler, { ...shared, ...options }),
     notSpam: (options = {}) => notSpam({ ...shared, ...options }),
+    safeParseNotSpam: (schema, input, options = {}) =>
+      safeParseNotSpam(schema, input, { ...shared, ...options }),
   };
 }

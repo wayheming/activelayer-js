@@ -1,9 +1,16 @@
-import { ActiveLayer } from '@activelayer/core';
+import { ActiveLayer, type CheckResult } from '@activelayer/core';
 import type { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { z as z3 } from 'zod/v3';
-import { checkSubmission, createActiveLayer, notSpam, withActiveLayer } from '../src/index';
+import {
+  checkSubmission,
+  createActiveLayer,
+  notSpam,
+  safeParseNotSpam,
+  withActiveLayer,
+  type SafeParseSchemaLike,
+} from '../src/index';
 
 const headersMock = vi.hoisted(() => vi.fn());
 vi.mock('next/headers', () => ({ headers: headersMock }));
@@ -11,6 +18,7 @@ vi.mock('next/headers', () => ({ headers: headersMock }));
 type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>;
 
 let fetchMock: FetchMock;
+let warn: ReturnType<typeof vi.spyOn>;
 let verdict: { is_spam: boolean; detection_id: string; execution_time: number };
 
 function client(overrides: ConstructorParameters<typeof ActiveLayer>[0] = {}): ActiveLayer {
@@ -48,6 +56,7 @@ beforeEach(() => {
       new Response(JSON.stringify(verdict), { headers: { 'content-type': 'application/json' } }),
     ),
   );
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   headersMock.mockReset();
   // Next.js 15 and later: headers() returns a promise.
   headersMock.mockImplementation(() =>
@@ -62,6 +71,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  warn.mockRestore();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -70,6 +80,7 @@ describe('checkSubmission', () => {
   it('reads the IP address and user agent from headers()', async () => {
     const result = await checkSubmission(contactForm(), {
       client: client(),
+      trustedProxy: 2,
       fields: { email: 'email', name: 'name', message: 'message' },
       type: 'form',
       formId: 'contact',
@@ -92,8 +103,208 @@ describe('checkSubmission', () => {
     headersMock.mockImplementation(
       () => new Headers({ 'user-agent': 'UA14', 'x-forwarded-for': '203.0.113.14' }),
     );
-    await checkSubmission(contactForm(), { client: client() });
+    await checkSubmission(contactForm(), { client: client(), trustedProxy: 1 });
     expect(sent()).toMatchObject({ ip: '203.0.113.14', user_agent: 'UA14' });
+  });
+
+  describe('the visitor IP by default', () => {
+    it('believes no forwarding header on a self-hosted app and sends no IP', async () => {
+      headersMock.mockImplementation(() =>
+        Promise.resolve(
+          new Headers({
+            'user-agent': 'Mozilla/5.0 (test)',
+            'x-forwarded-for': '6.6.6.6',
+            'x-real-ip': '6.6.6.6',
+            'cf-ray': '8f1a2b3c4d5e6f70-AMS',
+            'cf-connecting-ip': '6.6.6.6',
+            'x-vercel-forwarded-for': '6.6.6.6',
+          }),
+        ),
+      );
+      await checkSubmission(contactForm(), { client: client() });
+      // Without an `ip` the API uses the address the check came from.
+      expect(sent()).not.toHaveProperty('ip');
+      expect(sent().user_agent).toBe('Mozilla/5.0 (test)');
+    });
+
+    it('uses the headers Vercel overwrites when the app runs on Vercel', async () => {
+      vi.stubEnv('VERCEL', '1');
+      headersMock.mockImplementation(() =>
+        Promise.resolve(
+          new Headers({ 'x-forwarded-for': '203.0.113.7', 'x-real-ip': '203.0.113.7' }),
+        ),
+      );
+      await checkSubmission(contactForm(), { client: client() });
+      expect(sent().ip).toBe('203.0.113.7');
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('says once that the IP is unknown, and not when it was a choice', async () => {
+      vi.resetModules();
+      const fresh = await import('../src/index');
+
+      await fresh.checkSubmission(contactForm(), { client: client(), trustedProxy: 'none' });
+      await fresh.checkSubmission(contactForm(), { client: client(), ip: null, userAgent: null });
+      await fresh.checkSubmission(contactForm(), { client: client(), trustedProxy: 1 });
+      expect(warn).not.toHaveBeenCalled();
+
+      await fresh.checkSubmission(contactForm(), { client: client() });
+      await fresh.checkSubmission(contactForm(), { client: client() });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toContain('trustedProxy');
+    });
+  });
+
+  describe('repeated fields', () => {
+    it('rejects a form that repeats a checked field, without asking the API', async () => {
+      const form = contactForm();
+      form.append('message', 'Buy cheap pills');
+      const result = await checkSubmission(form, { client: client() });
+      expect(result).toMatchObject({ isSpam: true, failedOpen: false });
+      expect(result.error?.code).toBe('invalid_field');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('per-call failOpen and timeoutMs', () => {
+    const down = (): void => {
+      fetchMock.mockImplementation(() => Promise.resolve(new Response('{}', { status: 503 })));
+    };
+    const stalled = (): void => {
+      fetchMock.mockImplementation(
+        (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      );
+    };
+
+    it('fails closed on a 503 when the call says failOpen: false, on a shared client', async () => {
+      down();
+      const shared = client();
+      await expect(
+        checkSubmission(contactForm(), { client: shared, failOpen: false, ip: null }),
+      ).rejects.toMatchObject({ code: 'http', status: 503 });
+      // The shared client itself still fails open.
+      await expect(
+        checkSubmission(contactForm(), { client: shared, ip: null }),
+      ).resolves.toMatchObject({ failedOpen: true, isSpam: false });
+    });
+
+    it('fails open when the call says failOpen: true on a client that fails closed', async () => {
+      down();
+      const result = await checkSubmission(contactForm(), {
+        client: client({ failOpen: false }),
+        failOpen: true,
+        ip: null,
+      });
+      expect(result.failedOpen).toBe(true);
+    });
+
+    it('fails closed without a shared client too', async () => {
+      down();
+      await expect(
+        checkSubmission(contactForm(), {
+          apiKey: 'test-key',
+          fetch: fetchMock,
+          failOpen: false,
+          ip: null,
+        }),
+      ).rejects.toMatchObject({ code: 'http', status: 503 });
+    });
+
+    it('applies the timeout of the call on a shared client', async () => {
+      vi.useFakeTimers();
+      try {
+        stalled();
+        const pending = checkSubmission(contactForm(), {
+          client: client({ timeoutMs: 60000 }),
+          timeoutMs: 40,
+          ip: null,
+        });
+        await vi.advanceTimersByTimeAsync(40);
+        const result = await pending;
+        expect(result.error?.code).toBe('timeout');
+        expect(result.error?.message).toContain('40 ms');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('applies both through createActiveLayer()', async () => {
+      down();
+      const activelayer = createActiveLayer({ client: client() });
+      await expect(
+        activelayer.checkSubmission(contactForm(), { failOpen: false, ip: null }),
+      ).rejects.toMatchObject({ status: 503 });
+
+      const bound = createActiveLayer({ apiKey: 'test-key', fetch: fetchMock, failOpen: false });
+      await expect(bound.checkSubmission(contactForm(), { ip: null })).rejects.toMatchObject({
+        status: 503,
+      });
+      await expect(
+        bound.checkSubmission(contactForm(), { ip: null, failOpen: true }),
+      ).resolves.toMatchObject({ failedOpen: true });
+
+      vi.useFakeTimers();
+      try {
+        stalled();
+        const pending = activelayer.checkSubmission(contactForm(), { timeoutMs: 25, ip: null });
+        await vi.advanceTimersByTimeAsync(25);
+        expect((await pending).error?.message).toContain('25 ms');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('applies both in a wrapped route handler', async () => {
+      down();
+      const handler = vi.fn(() => Response.json({ ok: true }));
+      const post = (): Request =>
+        new Request('https://example.com/api', { method: 'POST', body: contactForm() });
+
+      const closed = withActiveLayer(handler, { client: client(), failOpen: false });
+      await expect(closed(post(), undefined)).rejects.toMatchObject({ code: 'http', status: 503 });
+      expect(handler).not.toHaveBeenCalled();
+
+      const viaFactory = createActiveLayer({ client: client() }).withActiveLayer(handler, {
+        failOpen: false,
+      });
+      await expect(viaFactory(post(), undefined)).rejects.toMatchObject({ status: 503 });
+      expect(handler).not.toHaveBeenCalled();
+
+      const open = withActiveLayer(handler, {
+        client: client({ failOpen: false }),
+        failOpen: true,
+      });
+      expect((await open(post(), undefined)).status).toBe(200);
+
+      vi.useFakeTimers();
+      try {
+        stalled();
+        const slow = withActiveLayer(handler, { client: client(), timeoutMs: 30, failOpen: false });
+        const pending = slow(post(), undefined);
+        const outcome = expect(pending).rejects.toMatchObject({ code: 'timeout' });
+        await vi.advanceTimersByTimeAsync(30);
+        await outcome;
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('applies both in the Zod helpers', async () => {
+      down();
+      const schema = z.object({ email: z.string().email(), message: z.string().min(1) });
+      const input = { email: 'jane@example.com', message: 'Hello' };
+      await expect(
+        schema
+          .superRefine(notSpam({ client: client(), failOpen: false, ip: null }))
+          .safeParseAsync(input),
+      ).rejects.toMatchObject({ status: 503 });
+      await expect(
+        safeParseNotSpam(schema, input, { client: client(), failOpen: false, ip: null }),
+      ).rejects.toMatchObject({ status: 503 });
+    });
   });
 
   it('honours trustedProxy', async () => {
@@ -105,6 +316,10 @@ describe('checkSubmission', () => {
 
     await checkSubmission(contactForm(), { client: client(), trustedProxy: 'none' });
     expect(sent()).not.toHaveProperty('ip');
+
+    // A forged first entry is not what a proxy count reads.
+    await checkSubmission(contactForm(), { client: client(), trustedProxy: 2 });
+    expect(sent().ip).toBe('203.0.113.7');
   });
 
   it('does not call headers() when the IP address and user agent are given', async () => {
@@ -177,7 +392,7 @@ describe('withActiveLayer', () => {
       const data = await request.formData();
       return Response.json({ email: data.get('email') });
     });
-    const route = withActiveLayer(handler, { ...options, client: client() });
+    const route = withActiveLayer(handler, { ...options, client: client(), trustedProxy: 1 });
 
     const response = await route(post(contactForm()), { params: {} });
 
@@ -293,7 +508,9 @@ describe('notSpam', () => {
 
   it('adds a form-level issue for spam', async () => {
     verdict.is_spam = true;
-    const schema = z.object(shape).superRefine(notSpam({ client: client(), type: 'form' }));
+    const schema = z
+      .object(shape)
+      .superRefine(notSpam({ client: client(), type: 'form', trustedProxy: 2 }));
 
     const parsed = await schema.safeParseAsync({ email: 'jane@example.com', message: 'Buy now' });
 
@@ -383,5 +600,178 @@ describe('createActiveLayer', () => {
     );
     expect(response.status).toBe(200);
     expect(sent().ip).toBe('198.51.100.21');
+  });
+});
+
+describe('withActiveLayer and repeated fields', () => {
+  it('answers 422 before the handler can read a different value than was checked', async () => {
+    const handler = vi.fn(() => Response.json({ ok: true }));
+    const route = withActiveLayer(handler, { client: client() });
+
+    // The check would read the first value; Object.fromEntries() keeps the last.
+    const body = new URLSearchParams();
+    body.append('email', 'jane@example.com');
+    body.append('message', 'A harmless hello');
+    body.append('message', 'Buy cheap pills');
+
+    const response = await route(
+      new Request('https://example.com/api', {
+        method: 'POST',
+        body,
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      }),
+      undefined,
+    );
+
+    expect(response.status).toBe(422);
+    expect(handler).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('hands the reason to onSpam, and to the handler with block: false', async () => {
+    const body = (): FormData => {
+      const form = contactForm();
+      form.append('email', 'second@example.com');
+      return form;
+    };
+    const post = (): Request =>
+      new Request('https://example.com/api', { method: 'POST', body: body() });
+
+    const onSpam = vi.fn(
+      (_request: Request, _result: CheckResult) => new Response('no', { status: 400 }),
+    );
+    const blocked = withActiveLayer(() => Response.json({}), { client: client(), onSpam });
+    expect((await blocked(post(), undefined)).status).toBe(400);
+    expect(onSpam.mock.calls[0]?.[1]).toMatchObject({ error: { code: 'invalid_field' } });
+
+    const handler = vi.fn((_request: Request, _context: unknown, check: unknown) =>
+      Response.json({ check }),
+    );
+    const passed = withActiveLayer(handler, { client: client(), block: false });
+    await passed(post(), undefined);
+    expect(handler.mock.calls[0]?.[2]).toMatchObject({ isSpam: true, failedOpen: false });
+  });
+
+  it('rejects a JSON body whose checked field is a list', async () => {
+    const route = withActiveLayer(() => Response.json({ ok: true }), { client: client() });
+    const response = await route(
+      new Request('https://example.com/api', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'jane@example.com', message: ['one', 'two'] }),
+        headers: { 'content-type': 'application/json' },
+      }),
+      undefined,
+    );
+    expect(response.status).toBe(422);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('validation before the check', () => {
+  const invalid = { email: 'not-an-email', message: 'Hello' };
+  const valid = { email: 'jane@example.com', message: 'Hello' };
+
+  describe('notSpam() in superRefine', () => {
+    it('Zod 4: does not spend a check on invalid input', async () => {
+      const schema = z
+        .object({ email: z.string().email(), message: z.string().min(1) })
+        .superRefine(notSpam({ client: client(), ip: null }));
+      expect((await schema.safeParseAsync(invalid)).success).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('Zod 3: runs the refinement on invalid input, which is why safeParseNotSpam() exists', async () => {
+      const schema = z3
+        .object({ email: z3.string().email(), message: z3.string().min(1) })
+        .superRefine(notSpam({ client: client(), ip: null }));
+      expect((await schema.safeParseAsync(invalid)).success).toBe(false);
+      // Zod 3 gives a refinement no way to see the earlier issue.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('safeParseNotSpam()', () => {
+    type Fields = { email: string; message: string };
+    type Failure = { issues: { path: PropertyKey[] }[] };
+    const zod3 = z3.object({ email: z3.string().email(), message: z3.string().min(1) });
+    const zod4 = z.object({ email: z.string().email(), message: z.string().min(1) });
+
+    // Each call also proves that the schema of that Zod version fits the type.
+    suite('Zod 3', zod3);
+    suite('Zod 4', zod4);
+
+    function suite(version: string, schema: SafeParseSchemaLike<Fields, Failure>): void {
+      describe(version, () => {
+        it('does not spend a check on invalid input', async () => {
+          const parsed = await safeParseNotSpam(schema, invalid, { client: client(), ip: null });
+          expect(parsed.success).toBe(false);
+          expect(parsed.spam).toBe(false);
+          expect(parsed.result).toBeNull();
+          if (!parsed.success && !parsed.spam) {
+            expect(parsed.error.issues[0]?.path).toEqual(['email']);
+          }
+          expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        it('checks valid input once and returns the parsed data', async () => {
+          const onResult = vi.fn();
+          const parsed = await safeParseNotSpam(schema, valid, {
+            client: client(),
+            ip: null,
+            type: 'form',
+            onResult,
+          });
+          expect(parsed.success).toBe(true);
+          if (parsed.success) {
+            const email: string = parsed.data.email;
+            expect(email).toBe('jane@example.com');
+            expect(parsed.result.detectionId).toBe('det_1');
+          }
+          expect(fetchMock).toHaveBeenCalledTimes(1);
+          expect(sent()).toMatchObject({ email: 'jane@example.com', message: 'Hello' });
+          expect(onResult).toHaveBeenCalledTimes(1);
+        });
+
+        it('reports spam with a message', async () => {
+          verdict.is_spam = true;
+          const parsed = await safeParseNotSpam(schema, valid, {
+            client: client(),
+            ip: null,
+            message: 'Nope',
+          });
+          expect(parsed).toMatchObject({ success: false, spam: true, message: 'Nope' });
+          expect(parsed.result?.detectionId).toBe('det_1');
+        });
+
+        it('reads the signals from the raw form data', async () => {
+          const formData = contactForm({ al_hp_email: 'bot@example.com' });
+          await safeParseNotSpam(schema, Object.fromEntries(formData), {
+            client: client(),
+            ip: null,
+            formData,
+          });
+          expect(sent().context).toMatchObject({ honeypot_signals: { honeypot_filled: true } });
+        });
+      });
+    }
+
+    it('keeps the error type of the schema', async () => {
+      const parsed = await safeParseNotSpam(zod4, invalid, { client: client(), ip: null });
+      if (!parsed.success && !parsed.spam) {
+        expect(z.flattenError(parsed.error).fieldErrors.email).toHaveLength(1);
+      }
+      const parsed3 = await safeParseNotSpam(zod3, invalid, { client: client(), ip: null });
+      if (!parsed3.success && !parsed3.spam) {
+        expect(parsed3.error.flatten().fieldErrors.email).toHaveLength(1);
+      }
+      expect.assertions(2);
+    });
+
+    it('is bound by createActiveLayer()', async () => {
+      const activelayer = createActiveLayer({ client: client(), trustedProxy: 'cloudflare' });
+      const parsed = await activelayer.safeParseNotSpam(zod4, valid);
+      expect(parsed.success).toBe(true);
+      expect(sent().ip).toBe('198.51.100.20');
+    });
   });
 });

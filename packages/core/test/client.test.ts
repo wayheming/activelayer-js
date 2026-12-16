@@ -1,3 +1,5 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ActiveLayer, ActiveLayerError, DEFAULT_BASE_URL, createClient } from '../src/index';
 
@@ -245,6 +247,41 @@ describe('fail open (default)', () => {
     await expect(client.check({ message: 'x' })).resolves.toMatchObject({ failedOpen: true });
   });
 
+  it('survives an async onError callback that rejects', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const onError = vi.fn(async () => {
+        throw new Error('logger down');
+      });
+      const client = createClient({ apiKey: 'k', fetch: mockFetch(() => json({}, 500)), onError });
+
+      await expect(client.check({ message: 'x' })).resolves.toMatchObject({ failedOpen: true });
+      await expect(client.feedback({ detectionId: 'd', isSpam: true })).resolves.toMatchObject({
+        ok: false,
+      });
+      // Give an unhandled rejection the chance to be reported.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(onError).toHaveBeenCalledTimes(2);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  it('survives an onError callback that returns a broken thenable', async () => {
+    const client = createClient({
+      apiKey: 'k',
+      fetch: mockFetch(() => json({}, 500)),
+      onError: () => ({
+        then() {
+          throw new Error('not a real promise');
+        },
+      }),
+    });
+    await expect(client.check({ message: 'x' })).resolves.toMatchObject({ failedOpen: true });
+  });
+
   it('fails open on an invalid submission type instead of throwing', async () => {
     const fetchMock = mockFetch(() => json(verdict));
     const result = await createClient({ apiKey: 'k', fetch: fetchMock }).check({
@@ -365,6 +402,171 @@ describe('checkSubmission', () => {
         honeypot_signals: { honeypot_filled: false, honeypot_value: '' },
         signal_integrity: { honeypot: 'present' },
       },
+    });
+  });
+});
+
+describe('timeout over the whole exchange', () => {
+  let server: Server | undefined;
+
+  afterEach(async () => {
+    const running = server;
+    server = undefined;
+    if (running) {
+      running.closeAllConnections();
+      await new Promise((resolve) => running.close(resolve));
+    }
+  });
+
+  /** A local server that sends the headers and the start of a body, then stalls. */
+  async function stallingServer(): Promise<string> {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"is_spam":');
+      // Never ends the response.
+    });
+    const running = server;
+    await new Promise<void>((resolve) => running.listen(0, '127.0.0.1', resolve));
+    return `http://127.0.0.1:${(running.address() as AddressInfo).port}`;
+  }
+
+  it('times out with the native fetch when the response body stalls', async () => {
+    // The real fetch of Node.js, against a server on this machine.
+    vi.unstubAllGlobals();
+    const baseUrl = await stallingServer();
+    const client = createClient({ apiKey: 'k', baseUrl, timeoutMs: 150 });
+
+    const started = Date.now();
+    const result = await client.check({ message: 'Hello' });
+    const elapsed = Date.now() - started;
+
+    expect(result.failedOpen).toBe(true);
+    expect(result.error?.code).toBe('timeout');
+    expect(elapsed).toBeGreaterThanOrEqual(140);
+    expect(elapsed).toBeLessThan(1500);
+
+    await expect(
+      client.check({ message: 'Hello' }, { failOpen: false, timeoutMs: 100 }),
+    ).rejects.toMatchObject({ code: 'timeout' });
+  });
+
+  it('times out on a stalled body even when the fetch implementation ignores the abort signal', async () => {
+    vi.useFakeTimers();
+    const stalled = {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: () => new Promise<string>(() => {}),
+    } as unknown as Response;
+    const client = createClient({ apiKey: 'k', fetch: mockFetch(() => stalled), timeoutMs: 300 });
+
+    const pending = client.check({ message: 'Hello' });
+    await vi.advanceTimersByTimeAsync(300);
+    const result = await pending;
+    expect(result.failedOpen).toBe(true);
+    expect(result.error?.code).toBe('timeout');
+  });
+
+  it('times out when the fetch implementation never settles', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn<typeof fetch>(() => new Promise<Response>(() => {}));
+    const client = createClient({ apiKey: 'k', fetch: fetchMock, timeoutMs: 300 });
+    const pending = client.check({ message: 'Hello' });
+    await vi.advanceTimersByTimeAsync(300);
+    expect((await pending).error?.code).toBe('timeout');
+  });
+
+  it('reports a body that breaks off as a network error', async () => {
+    const broken = {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: () => Promise.reject(new TypeError('terminated')),
+    } as unknown as Response;
+    const client = createClient({ apiKey: 'k', fetch: mockFetch(() => broken) });
+    const result = await client.check({ message: 'Hello' });
+    expect(result.failedOpen).toBe(true);
+    expect(result.error?.code).toBe('network');
+  });
+});
+
+describe('repeated fields', () => {
+  function form(): FormData {
+    const data = new FormData();
+    data.append('email', 'jane@example.com');
+    data.append('message', 'A harmless hello');
+    data.append('message', 'Buy cheap pills');
+    return data;
+  }
+
+  it('rejects the submission without asking the API', async () => {
+    const fetchMock = mockFetch(() => json(verdict));
+    const onError = vi.fn();
+    const client = createClient({ apiKey: 'k', fetch: fetchMock, onError });
+
+    const result = await client.checkSubmission(form());
+
+    expect(result).toMatchObject({ isSpam: true, failedOpen: false, detectionId: null });
+    expect(result.error?.code).toBe('invalid_field');
+    expect(result.error?.message).toContain('"message"');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects it whether the client fails open or closed', async () => {
+    const fetchMock = mockFetch(() => json(verdict));
+    const closed = createClient({ apiKey: 'k', fetch: fetchMock, failOpen: false });
+    await expect(closed.checkSubmission(form())).resolves.toMatchObject({ isSpam: true });
+    // Not even a missing key lets it through.
+    await expect(createClient({ fetch: fetchMock }).checkSubmission(form())).resolves.toMatchObject(
+      { isSpam: true, failedOpen: false },
+    );
+  });
+
+  it('rejects a list from a body parser and a repeated signal field', async () => {
+    const fetchMock = mockFetch(() => json(verdict));
+    const client = createClient({ apiKey: 'k', fetch: fetchMock });
+
+    await expect(
+      client.checkSubmission({ email: 'jane@example.com', message: ['one', 'two'] }),
+    ).resolves.toMatchObject({ isSpam: true, failedOpen: false });
+
+    const signals = new FormData();
+    signals.append('message', 'Hello');
+    signals.append('al_hp_email', '');
+    signals.append('al_hp_email', 'bot@example.com');
+    await expect(client.checkSubmission(signals)).resolves.toMatchObject({
+      isSpam: true,
+      failedOpen: false,
+    });
+    await expect(client.check({ message: 'Hello', signals })).resolves.toMatchObject({
+      isSpam: true,
+      failedOpen: false,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('checks a submission whose repeated field is not a checked one', async () => {
+    const fetchMock = mockFetch(() => json(verdict));
+    const data = new FormData();
+    data.append('message', 'Hello');
+    data.append('topic', 'a');
+    data.append('topic', 'b');
+    const result = await createClient({ apiKey: 'k', fetch: fetchMock }).checkSubmission(data);
+    expect(result.isSpam).toBe(false);
+    expect(lastCall(fetchMock).body.message).toBe('Hello');
+  });
+
+  it('reads the signals from another source when told to', async () => {
+    const fetchMock = mockFetch(() => json(verdict));
+    const raw = new FormData();
+    raw.set('al_hp_email', 'bot@example.com');
+    await createClient({ apiKey: 'k', fetch: fetchMock }).checkSubmission(
+      { message: 'Hello' },
+      { signals: raw },
+    );
+    expect(lastCall(fetchMock).body.context).toMatchObject({
+      honeypot_signals: { honeypot_filled: true },
     });
   });
 });
