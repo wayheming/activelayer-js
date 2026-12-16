@@ -1,0 +1,24 @@
+/*! @activelayer/signals | MIT License | https://activelayer.com */
+
+/*
+ * Keeps the ActiveLayer signal fields off screen. The fields carry the same
+ * rules as an inline style, which a strict Content Security Policy
+ * (style-src without 'unsafe-inline') blocks. Load this file on pages with
+ * such a policy.
+ *
+ * The fields are moved off screen rather than hidden with display:none, on
+ * purpose: do not replace these rules with display:none or visibility:hidden.
+ */
+.activelayer-offscreen,
+.activelayer-hp-wrap,
+.activelayer-behavioral-wrap,
+.activelayer-env-wrap {
+  position: absolute !important;
+  left: -9999px !important;
+  top: -9999px !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}

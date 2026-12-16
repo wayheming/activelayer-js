@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  applyHidingStyle,
   attach,
   autoAttach,
   collectSignals,
@@ -210,6 +211,43 @@ describe('attach', () => {
     cleanups.push(() => handle.destroy());
     (field(el, 'honeypot') as HTMLInputElement).value = 'spam@example.com';
     expect(handle.sync()[FIELD_NAMES.honeypot]).toBe('spam@example.com');
+  });
+});
+
+describe('hiding the fields without inline style attributes', () => {
+  // That a strict policy really lets these through is checked in a browser (e2e).
+  it('sets each hiding property with priority on the fields it creates', () => {
+    const el = form();
+    cleanups.push(attach(el).destroy);
+
+    const wrappers = el.querySelectorAll<HTMLElement>('.activelayer-offscreen');
+    expect(wrappers).toHaveLength(3);
+    for (const wrapper of wrappers) {
+      expect(wrapper.style.getPropertyValue('position')).toBe('absolute');
+      expect(wrapper.style.getPropertyValue('left')).toBe('-9999px');
+      expect(wrapper.style.getPropertyPriority('left')).toBe('important');
+      expect(wrapper.style.getPropertyValue('display')).toBe('');
+    }
+  });
+
+  it('hides server-rendered wrappers whose inline style a policy would have blocked', () => {
+    const el = form(renderFieldsHtml({ inlineStyle: false }));
+    const wrapper = el.querySelector<HTMLElement>('.activelayer-hp-wrap') as HTMLElement;
+    expect(wrapper.style.getPropertyValue('position')).toBe('');
+
+    cleanups.push(attach(el, { injectFields: false }).destroy);
+
+    for (const hidden of el.querySelectorAll<HTMLElement>('.activelayer-offscreen')) {
+      expect(hidden.style.getPropertyValue('position')).toBe('absolute');
+      expect(hidden.style.getPropertyPriority('opacity')).toBe('important');
+    }
+  });
+
+  it('applyHidingStyle() adds the class and the declarations', () => {
+    const div = document.createElement('div');
+    applyHidingStyle(div);
+    expect(div.classList.contains('activelayer-offscreen')).toBe(true);
+    expect(div.style.getPropertyValue('pointer-events')).toBe('none');
   });
 });
 

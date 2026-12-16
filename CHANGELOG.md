@@ -7,6 +7,16 @@ Each package keeps its own changelog, maintained by [Changesets](https://github.
 - [`@activelayer/next`](packages/next/CHANGELOG.md)
 - [`@activelayer/express`](packages/express/CHANGELOG.md)
 
+## 0.1.1
+
+Fixes from the review of 0.1.0, in all four packages. The details are in each package's changelog.
+
+- **Client IP.** No forwarding header is trusted by default. On Vercel the address is still read for you; a self-hosted app has to set `trustedProxy`. The Cloudflare preset is documented as requiring authenticated ingress.
+- **Repeated fields.** A submission that repeats a checked field is rejected before the check and before your code runs.
+- **Next.js.** Per-call `failOpen` and `timeoutMs` are honoured; new `safeParseNotSpam()` for validate-first with any Zod version.
+- **Content Security Policy.** A stylesheet for the signal fields, for policies that block inline styles.
+- **Robustness.** Unicode-safe length limits, logging callbacks that cannot break fail-open, and a timeout that covers the response body.
+
 ## 0.1.0
 
 Initial release of the four packages:

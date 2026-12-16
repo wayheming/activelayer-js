@@ -10,7 +10,13 @@ export type ActiveLayerErrorCode =
   /** The API answered 2xx, but the body was not the expected JSON. */
   | 'invalid_response'
   /** The call was made with arguments the client cannot send. */
-  | 'invalid_request';
+  | 'invalid_request'
+  /**
+   * A checked field was submitted more than once, or as a list or object
+   * instead of a single value. The submission is rejected without asking the
+   * API: the check could not know which of the values your code goes on to use.
+   */
+  | 'invalid_field';
 
 export interface ActiveLayerErrorOptions {
   status?: number;

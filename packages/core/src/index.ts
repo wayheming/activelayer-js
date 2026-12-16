@@ -15,6 +15,7 @@ export type {
   RequestOptions,
   VerifyResult,
 } from './client';
+export { callSafely } from './callbacks';
 export { ActiveLayerError } from './errors';
 export type { ActiveLayerErrorCode, ActiveLayerErrorOptions } from './errors';
 export { isIP, isIPv4, isIPv6, normalizeIp, resolveClientIp } from './ip';
@@ -41,4 +42,5 @@ export {
 } from './signals';
 export type { ExpectSignals, ParseSignalsOptions, SignalKind, SignalsContext } from './signals';
 export { extractFields, readField, readText } from './source';
+export { toWellFormed, truncate } from './text';
 export type { ExtractedFields, FieldMap, SubmissionSource } from './source';

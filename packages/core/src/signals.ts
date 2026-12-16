@@ -5,7 +5,8 @@
  * before it is sent to the API, and anything malformed is dropped.
  */
 import { FIELD_NAMES, type SignalKind } from '@activelayer/signals/fields';
-import { readField, type SubmissionSource } from './source';
+import { invalidField, readField, type SubmissionSource } from './source';
+import { truncate } from './text';
 
 export { FIELD_NAMES };
 export type { SignalKind };
@@ -80,14 +81,14 @@ function toBool(raw: Raw, key: string): boolean {
 
 /** Plain single-line text: no tags, no control characters, collapsed whitespace. */
 function cleanText(value: string, maxLength: number): string {
-  return (
+  return truncate(
     value
       .replace(/<[^>]*>/g, '')
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001f\u007f]+/g, ' ')
       .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, maxLength)
+      .trim(),
+    maxLength,
   );
 }
 
@@ -403,10 +404,18 @@ export function parseSignals(
   }
 
   const now = options.now ?? Date.now();
+  const read = (kind: SignalKind): unknown => {
+    const value = readField(source, FIELD_NAMES[kind]);
+    // A signal field posted twice is refused like any other repeated field.
+    if (Array.isArray(value)) {
+      throw invalidField(FIELD_NAMES[kind], true);
+    }
+    return value;
+  };
   const values: Record<SignalKind, unknown> = {
-    honeypot: readField(source, FIELD_NAMES.honeypot),
-    behavioral: readField(source, FIELD_NAMES.behavioral),
-    environment: readField(source, FIELD_NAMES.environment),
+    honeypot: read('honeypot'),
+    behavioral: read('behavioral'),
+    environment: read('environment'),
   };
 
   const expected = (kind: SignalKind): boolean => {

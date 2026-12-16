@@ -1,6 +1,7 @@
 import {
   ActiveLayer,
   ActiveLayerError,
+  callSafely,
   resolveClientIp,
   type ActiveLayerOptions,
   type CheckResult,
@@ -70,12 +71,14 @@ export interface ProtectOptions<
   client?: ActiveLayer;
   /**
    * What sits in front of your app, so the visitor's IP address is read from
-   * the right header: `'vercel'`, `'cloudflare'`, a number of reverse proxies,
-   * `{ header }`, `'none'` or `'auto'`.
+   * a header that can be believed: `'vercel'`, `'cloudflare'`, a number of
+   * reverse proxies, `{ header }`, `'none'` or `'auto'`.
    *
    * When it is not set, the middleware uses `req.ip`, which follows Express'
-   * own `trust proxy` setting. Configure one of the two in production: a
-   * wrong client IP is the most likely cause of false positives.
+   * own `trust proxy` setting: the address of the connection unless you told
+   * Express to trust a proxy. No forwarding header is believed unless one of
+   * the two settings says so. Behind a reverse proxy, configure one of them,
+   * or every visitor is checked with the address of the proxy.
    */
   trustedProxy?: TrustedProxy;
   /**
@@ -156,7 +159,8 @@ export function protect<
           'ActiveLayer: req.body is empty. Add express.urlencoded() or express.json() before protect().',
         );
         if (options.onError) {
-          options.onError(error);
+          // A logger that throws or rejects must not turn this into an error response.
+          callSafely(options.onError, error);
         } else if (!warnedAboutBody) {
           warnedAboutBody = true;
           console.warn(error.message);
@@ -205,7 +209,7 @@ export function protect<
 
       next();
     } catch (error) {
-      // Only reached when failing closed (failOpen: false) or on a bug in a callback.
+      // Only reached when failing closed (failOpen: false), or when `getBody` or `onSpam` throws.
       next(error);
     }
   };

@@ -16,7 +16,7 @@
 3. In Next.js, call the check inside the Server Action or Route Handler that receives the form. Do not put it in `middleware.ts` or `proxy.ts`.
 4. Reject the submission when `result.isSpam` is `true`. Do not act on it (no email, no database write) before the check.
 5. Do not wrap the check in your own try/catch to "handle outages": it already fails open. On timeout (2 s) or API error it resolves with `{ isSpam: false, failedOpen: true, error }`. Pass `onError` to log failures.
-6. Pass the visitor's IP, never the server's. The Next.js and Express packages read it from the request for you. Set `trustedProxy` to match the deployment: `'vercel'` on Vercel, `'cloudflare'` behind Cloudflare, a number for that many reverse proxies you control, `{ header: 'name' }` for a custom header. A wrong client IP is the most likely cause of false positives. In Express you can use `app.set('trust proxy', n)` instead.
+6. Send the visitor's IP from a source the visitor cannot write. The Next.js and Express packages resolve it for you, and by default they believe no forwarding header (`x-forwarded-for`, `cf-connecting-ip`), because anyone can send one. On Vercel nothing needs to be set. On a self-hosted app set `trustedProxy` to what really sits in front of it: a number for that many reverse proxies you control (`1` for one nginx or load balancer), or `{ header: 'name' }` for a header your proxy overwrites. Use `'cloudflare'` only when the origin can be reached through the site's Cloudflare zone and no other way (a Tunnel, or Authenticated Origin Pulls). Never set a proxy option that does not match the deployment, never read `x-forwarded-for` yourself, and never pass the server's own address as `ip`. Without a known IP the check is sent without one and is judged by the server's address. In Express you can use `app.set('trust proxy', n)` instead.
 7. Map the form's real field names with `fields`. The defaults are `email`, `name` and `message`. Do not send passwords or payment data: only map the email, the name and the free-text message.
 8. Choose the right `type`: `'form'` (contact and other forms), `'comment'`, `'user_registration'` (sign-up), `'review'`.
 9. Show the visitor a neutral error ("Your message could not be sent"). Do not tell them they were classified as spam, and do not show the `detectionId`.
@@ -54,7 +54,6 @@ export async function send(formData: FormData) {
     type: 'form',
     formId: 'contact',
     expectSignals: true, // because the form renders <ActiveLayerSignals />
-    trustedProxy: 'vercel', // match the deployment
   });
 
   if (result.isSpam) {
@@ -68,6 +67,9 @@ export async function send(formData: FormData) {
 - `<ActiveLayerSignals />` must be inside the `<form>`. It is a client component and can be rendered from a server component.
 - Set `expectSignals: true` only on forms that render `<ActiveLayerSignals />`.
 - `checkSubmission()` reads the IP address and user agent from `headers()`. It must be called during a request.
+- Self-hosted (not Vercel): add `trustedProxy` (rule 6), or the check carries no visitor IP.
+- If the site's Content Security Policy has a `style-src` without `'unsafe-inline'`: add `import '@activelayer/next/styles.css'` to `app/layout.tsx` and render `<ActiveLayerSignals inlineStyle={false} />`.
+- A submission that repeats a checked field (`message=a&message=b`) comes back with `isSpam: true` and `error.code === 'invalid_field'` without an API call. Treat it like any other rejection.
 
 ## Next.js: Route Handler
 
@@ -89,16 +91,21 @@ Spam gets a `422` response and the handler does not run. The request body is sti
 ## Next.js: Zod
 
 ```ts
-import { notSpam } from '@activelayer/next';
+import { safeParseNotSpam } from '@activelayer/next';
 
-const schema = z
-  .object({ email: z.string().email(), message: z.string().min(1) })
-  .superRefine(notSpam({ type: 'form', formData }));
+const schema = z.object({ email: z.string().email(), message: z.string().min(1) });
 
-const parsed = await schema.safeParseAsync(Object.fromEntries(formData));
+const parsed = await safeParseNotSpam(schema, Object.fromEntries(formData), {
+  type: 'form',
+  formData,
+});
+if (!parsed.success) {
+  return parsed.spam ? { error: parsed.message } : { errors: parsed.error.issues };
+}
+// parsed.data is valid and not spam
 ```
 
-Use `safeParseAsync` or `parseAsync` (the check is asynchronous) and pass the raw `formData` (Zod strips the signal fields).
+`safeParseNotSpam()` validates first and checks only data that parsed, with Zod 3 and Zod 4. Pass the raw `formData` (Zod strips the signal fields). With Zod 4 there is also a refinement, `schema.superRefine(notSpam({ type: 'form', formData }))`, parsed with `safeParseAsync`; do not use it with Zod 3, where it would also run on invalid input.
 
 ## Shared settings in Next.js
 
@@ -107,10 +114,16 @@ Use `safeParseAsync` or `parseAsync` (the check is asynchronous) and pass the ra
 import { createActiveLayer } from '@activelayer/next';
 
 export const activelayer = createActiveLayer({
-  trustedProxy: 'vercel',
+  // trustedProxy: 1, // self-hosted behind one reverse proxy; not needed on Vercel
   onError: (error) => console.warn(`[activelayer] ${error.code}: ${error.message}`),
 });
-// activelayer.checkSubmission(...), activelayer.withActiveLayer(...), activelayer.notSpam(...)
+// activelayer.checkSubmission(...), activelayer.withActiveLayer(...), activelayer.safeParseNotSpam(...)
+```
+
+`failOpen` and `timeoutMs` can also be passed to a single call; they apply to that call:
+
+```ts
+await activelayer.checkSubmission(formData, { failOpen: false, timeoutMs: 5000 }); // throws when the API is unavailable
 ```
 
 ## Express
@@ -144,7 +157,9 @@ const activelayer = createClient(); // reads ACTIVELAYER_API_KEY; create once an
 const result = await activelayer.checkSubmission(formData, {
   fields: { email: 'email', message: 'message' },
   type: 'form',
-  ip: resolveClientIp(request.headers, { trustedProxy: 'cloudflare' }),
+  // trustedProxy must match what sits in front of the app (rule 6). Without it, only
+  // remoteAddress (the address of the connection) is used and no header is believed.
+  ip: resolveClientIp(request.headers, { trustedProxy: 1, remoteAddress }),
   userAgent: request.headers.get('user-agent'),
 });
 
@@ -164,7 +179,7 @@ Lower level: `activelayer.check({ type, email, name, message, ip, userAgent, con
 <script src="/vendor/activelayer/signals.js" defer></script>
 ```
 
-Serve `node_modules/@activelayer/signals/dist/activelayer-signals.min.js` at that URL. The script adds three off-screen fields to forms marked with `data-activelayer` (`al_hp_email`, `activelayer_behavioral_signals`, `activelayer_env_signals`) and fills them in. Do not rename them and do not validate them yourself: pass the whole submitted body to the SDK and it reads them.
+Serve `node_modules/@activelayer/signals/dist/activelayer-signals.min.js` at that URL. If the page's Content Security Policy has a `style-src` without `'unsafe-inline'`, also serve `dist/activelayer-signals.css` and link it, and render server-side fields with `renderFieldsHtml({ inlineStyle: false })`. The script adds three off-screen fields to forms marked with `data-activelayer` (`al_hp_email`, `activelayer_behavioral_signals`, `activelayer_env_signals`) and fills them in. Do not rename them and do not validate them yourself: pass the whole submitted body to the SDK and it reads them.
 
 With a bundler: `import { attach } from '@activelayer/signals'; attach(formElement);`
 
@@ -176,7 +191,7 @@ With a bundler: `import { attach } from '@activelayer/signals'; attach(formEleme
   detectionId: string | null; // keep it to send feedback
   executionTime: number | null;
   failedOpen: boolean;        // true when the API could not be asked
-  error?: ActiveLayerError;   // code: 'missing_api_key' | 'timeout' | 'network' | 'http' | 'invalid_response' | 'invalid_request'
+  error?: ActiveLayerError;   // code: 'missing_api_key' | 'timeout' | 'network' | 'http' | 'invalid_response' | 'invalid_request' | 'invalid_field'
 }
 ```
 

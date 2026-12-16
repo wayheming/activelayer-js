@@ -3,8 +3,9 @@ import { EnvironmentDetector } from './environment/detector';
 import {
   FIELD_CLASSES,
   FIELD_NAMES,
-  HIDING_STYLE,
+  HIDING_DECLARATIONS,
   HONEYPOT_LABEL,
+  OFFSCREEN_CLASS,
   SIGNAL_KINDS,
   WRAPPER_CLASSES,
   type FieldSelection,
@@ -58,11 +59,30 @@ export function getEnvironmentDetector(): EnvironmentDetector {
   return sharedDetector;
 }
 
+/**
+ * Keep an element off screen by setting each property through the CSSOM.
+ * Unlike a `style` attribute, that is allowed by a Content Security Policy
+ * that blocks inline styles, so the fields are hidden as soon as the script
+ * runs, with or without the stylesheet.
+ */
+export function applyHidingStyle(element: HTMLElement): void {
+  element.classList.add(OFFSCREEN_CLASS);
+  for (const [property, value] of HIDING_DECLARATIONS) {
+    element.style.setProperty(property, value, 'important');
+  }
+}
+
+/** The wrapper of a signal input, when it has one of ours. */
+function wrapperOf(input: HTMLInputElement): HTMLElement | null {
+  const selector = SIGNAL_KINDS.map((kind) => '.' + WRAPPER_CLASSES[kind]).join(',');
+  return input.closest<HTMLElement>(selector);
+}
+
 function createField(kind: SignalKind): { wrapper: HTMLElement; input: HTMLInputElement } {
   const wrapper = document.createElement('div');
   wrapper.className = WRAPPER_CLASSES[kind];
   wrapper.setAttribute('aria-hidden', 'true');
-  wrapper.setAttribute('style', HIDING_STYLE);
+  applyHidingStyle(wrapper);
 
   const input = document.createElement('input');
   input.type = kind === 'honeypot' ? 'email' : 'text';
@@ -132,6 +152,12 @@ export function attach(form: HTMLFormElement, options: AttachOptions = {}): Sign
     }
     if (input) {
       inputs[kind] = input;
+      // Fields the server rendered: their inline style may have been blocked
+      // by the page's Content Security Policy.
+      const wrapper = wrapperOf(input);
+      if (wrapper) {
+        applyHidingStyle(wrapper);
+      }
     }
   }
 

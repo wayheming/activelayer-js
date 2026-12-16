@@ -1,6 +1,6 @@
 {
   "name": "@activelayer/next",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "ActiveLayer spam protection for Next.js: Server Actions, Route Handlers, a Zod helper and a signals component. No CAPTCHA.",
   "license": "MIT",
   "homepage": "https://activelayer.com",
@@ -20,7 +20,9 @@
     "zod"
   ],
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -45,6 +47,7 @@
         "default": "./dist/client.cjs"
       }
     },
+    "./styles.css": "./dist/styles.css",
     "./package.json": "./package.json"
   },
   "files": [
@@ -60,7 +63,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node ../../scripts/clean.mjs dist && tsup",
+    "build": "node ../../scripts/clean.mjs dist && tsup && node ../../scripts/copy.mjs ../signals/src/styles.css dist/styles.css",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

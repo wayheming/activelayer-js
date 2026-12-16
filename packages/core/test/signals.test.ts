@@ -458,3 +458,22 @@ describe('parseSignals', () => {
     });
   });
 });
+
+describe('signal text and Unicode', () => {
+  it('does not cut a character in half at the length limit', () => {
+    // 254 letters, then a two-unit character that straddles the 255 limit.
+    const value = 'a'.repeat(254) + '\u{1F600}';
+    const out = normalizeHoneypotSignals(value);
+    expect(out.honeypot_value).toBe('a'.repeat(254));
+    expect(JSON.stringify(out)).not.toMatch(/\\ud[89ab]/i);
+  });
+});
+
+describe('repeated signal fields', () => {
+  it('refuses a signal field that was posted twice', () => {
+    const form = new FormData();
+    form.append(FIELD_NAMES.honeypot, '');
+    form.append(FIELD_NAMES.honeypot, 'bot@example.com');
+    expect(() => parseSignals(form)).toThrowError(/more than once/);
+  });
+});

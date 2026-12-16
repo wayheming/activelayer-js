@@ -3,7 +3,7 @@
 A Next.js App Router app with two forms protected by ActiveLayer:
 
 - **`/contact`**: a contact form. The Server Action in [`app/contact/actions.ts`](app/contact/actions.ts) calls `checkSubmission()`.
-- **`/signup`**: a sign-up form. The Server Action in [`app/signup/actions.ts`](app/signup/actions.ts) validates with Zod and the `notSpam()` refinement, as a `user_registration`.
+- **`/signup`**: a sign-up form. The Server Action in [`app/signup/actions.ts`](app/signup/actions.ts) validates with Zod first and then checks with `safeParseNotSpam()`, as a `user_registration`.
 - **`POST /api/contact`**: a Route Handler wrapped in `withActiveLayer()`, in [`app/api/contact/route.ts`](app/api/contact/route.ts).
 
 The settings live in one file, [`lib/activelayer.ts`](lib/activelayer.ts). Both forms render `<ActiveLayerSignals />`.

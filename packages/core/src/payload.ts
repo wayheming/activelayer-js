@@ -1,6 +1,7 @@
 import { normalizeIp } from './ip';
 import { parseSignals, type ExpectSignals } from './signals';
 import type { SubmissionSource } from './source';
+import { truncate } from './text';
 
 /** The kind of submission being checked. */
 export type SubmissionType = 'form' | 'comment' | 'user_registration' | 'review';
@@ -116,7 +117,8 @@ function text(value: unknown, max: number): string | undefined {
   if (str === '') {
     return undefined;
   }
-  return str.length > max ? str.slice(0, max) : str;
+  // Unicode-safe: a character that straddles the limit is dropped as a whole.
+  return truncate(str, max);
 }
 
 /** A URL the API accepts, or `undefined`. A missing scheme is assumed to be https. */

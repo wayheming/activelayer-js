@@ -2,6 +2,9 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import './globals.css';
+// Keeps the ActiveLayer signal fields off screen without inline styles, so the
+// forms also work under a Content Security Policy that blocks them.
+import '@activelayer/next/styles.css';
 
 export const metadata: Metadata = {
   title: 'ActiveLayer + Next.js example',

@@ -41,6 +41,8 @@ app.post(
 
 It checks `POST`, `PUT` and `PATCH` requests and ignores the rest. Put it **after** the body parser (`express.urlencoded()` or `express.json()`). For `multipart/form-data`, put it after your multipart parser (for example `multer().none()`). If `req.body` is empty, the middleware lets the request through and reports it once, so a missing body parser does not go unnoticed.
 
+A request that repeats a checked field (`message=a&message=b`, which `express.urlencoded()` turns into a list) is answered like spam, without asking the API: the check cannot know which of the values your route would use. `req.activelayer.error.code` is `'invalid_field'` in that case.
+
 ## Options
 
 | Option                                                 | Default                                                | Meaning                                                                                                                                                                        |
@@ -54,7 +56,7 @@ It checks `POST`, `PUT` and `PATCH` requests and ignores the rest. Put it **afte
 | `onSpam`                                               | `422` JSON                                             | `(req, res, next, result) => void`: answer spam yourself.                                                                                                                      |
 | `getBody`                                              | `req => req.body`                                      | Read the submission from somewhere else.                                                                                                                                       |
 | `context`                                              | none                                                   | Extra scalar values to send along.                                                                                                                                             |
-| `apiKey`, `timeoutMs`, `failOpen`, `onError`, `client` | see `@activelayer/core`                                | Client settings.                                                                                                                                                               |
+| `apiKey`, `timeoutMs`, `failOpen`, `onError`, `client` | see `@activelayer/core`                                | Client settings. Whatever `onError` throws or rejects with is ignored.                                                                                                         |
 
 ```js
 protect({
@@ -68,26 +70,26 @@ protect({
 
 ## Client IP
 
-**A wrong client IP is the most likely cause of false positives.** If ActiveLayer sees the address of your proxy or load balancer instead of the visitor's, every visitor appears to come from the same machine.
+The visitor's IP address is part of every check. It has to be the visitor's, and it has to come from a source the visitor cannot write: anyone can send an `X-Forwarded-For` header. **No forwarding header is believed unless you say that a proxy of yours writes it.**
 
-By default the middleware uses `req.ip`, so Express' own [`trust proxy`](https://expressjs.com/en/guide/behind-proxies.html) setting decides:
+By default the middleware uses `req.ip`, so Express' own [`trust proxy`](https://expressjs.com/en/guide/behind-proxies.html) setting decides. Without it, `req.ip` is the address of whatever connected to your app. That is right when the app is reached directly. Behind a reverse proxy it is the proxy's address, the same for every visitor, which is the most likely cause of false positives. So behind a proxy, say so:
 
 ```js
 app.set('trust proxy', 1); // one reverse proxy (nginx, a load balancer) in front of the app
 ```
 
-Without `trust proxy`, `req.ip` is the address of whatever connected to your app. That is correct when the app is reached directly, and wrong behind a proxy.
-
 Alternatively, set `trustedProxy` on the middleware. It takes precedence over `req.ip`:
 
-| `trustedProxy`                | Use it when                                                                                     |
-| ----------------------------- | ----------------------------------------------------------------------------------------------- |
-| `'cloudflare'`                | Every request reaches the app through Cloudflare (`cf-connecting-ip`).                          |
-| `'vercel'`                    | The app runs on Vercel.                                                                         |
-| `1`, `2`, …                   | That many reverse proxies you control sit in front (`x-forwarded-for`, counted from the right). |
-| `{ header: 'fly-client-ip' }` | Your platform puts the address in a header of its own.                                          |
-| `'none'`                      | No proxy: use the socket address only.                                                          |
-| `'auto'`                      | Best effort. It trusts headers a client can forge when nothing overwrites them.                 |
+| `trustedProxy`                | Use it when                                                                                                                                |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `1`, `2`, …                   | That many reverse proxies you control sit in front (`x-forwarded-for`, counted from the right), and the app cannot be reached around them. |
+| `{ header: 'fly-client-ip' }` | Your platform overwrites a header of its own with the client address.                                                                      |
+| `'cloudflare'`                | Requests can reach the app through your Cloudflare zone and no other way (`cf-connecting-ip`). See below.                                  |
+| `'vercel'`                    | The app runs on Vercel, which overwrites its forwarding headers.                                                                           |
+| `'none'`                      | No proxy: use the socket address only.                                                                                                     |
+| `'auto'`                      | The Vercel headers on Vercel, the socket address anywhere else. No other header is read.                                                   |
+
+`'cloudflare'` is only safe with authenticated ingress for your zone: a Cloudflare Tunnel with no public access to the origin, or Authenticated Origin Pulls with a certificate of your zone or hostname. Allowing Cloudflare's IP ranges is not enough, because they are shared by all Cloudflare customers ([Cloudflare docs](https://developers.cloudflare.com/fundamentals/reference/http-headers/#trust-visitor-ip-headers)).
 
 More detail is in the [`@activelayer/core` README](../core/README.md#client-ip).
 

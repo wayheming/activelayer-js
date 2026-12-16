@@ -72,7 +72,7 @@ Building with a coding assistant? Point it at [`llms.txt`](llms.txt).
 ## Two things to get right
 
 - **The API key is a secret.** Keep it in an environment variable on the server. Never put it in client code or in a `NEXT_PUBLIC_` variable.
-- **Send the visitor's IP address, not your proxy's.** A wrong client IP is the most likely cause of false positives. Each package has a `trustedProxy` option that says what sits in front of your app (Vercel, Cloudflare, your own reverse proxy). Set it explicitly in production. See [Client IP](packages/core/README.md#client-ip).
+- **Send the visitor's IP address, from a source the visitor cannot write.** No forwarding header (`x-forwarded-for`, `cf-connecting-ip`) is believed by default, because anyone can send one. On Vercel the address is read for you; when you host the app yourself, set `trustedProxy` to what sits in front of it (for example `1` for one reverse proxy). Without it a check carries no IP and is judged by your server's address. See [Client IP](packages/core/README.md#client-ip).
 
 ## Development
 
@@ -99,7 +99,7 @@ Versions and changelogs are managed with [Changesets](https://github.com/changes
 2. **Merge to `main`.** The release workflow opens (or updates) a pull request titled **Version Packages**. It applies the pending changesets: it bumps the versions, updates each package's `CHANGELOG.md`, and removes the changeset files.
 3. **Merge the Version Packages pull request.** The workflow runs again, finds versions that are not on npm yet, builds, and publishes them with `--access public` and [provenance](https://docs.npmjs.com/generating-provenance-statements). It also creates the git tags and GitHub releases.
 
-The first release is the `0.1.0` already set in each `package.json`: merging the release workflow to `main` with no pending changesets publishes it.
+A version that is set in a `package.json` but not yet on npm is published by the same step, without a changeset. `0.1.1` was prepared that way: the versions and changelog entries were written by hand in the pull request.
 
 ### One-time setup
 

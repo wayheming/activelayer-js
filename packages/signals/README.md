@@ -57,10 +57,11 @@ await fetch('/api/contact', {
 
 The package ships a self-contained file that needs no bundler:
 
-| File                              | Use                                         |
-| --------------------------------- | ------------------------------------------- |
-| `dist/activelayer-signals.min.js` | Minified. This is the one to embed or copy. |
-| `dist/activelayer-signals.js`     | Readable, for debugging.                    |
+| File                              | Use                                                                                                                               |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `dist/activelayer-signals.min.js` | Minified. This is the one to embed or copy.                                                                                       |
+| `dist/activelayer-signals.js`     | Readable, for debugging.                                                                                                          |
+| `dist/activelayer-signals.css`    | Stylesheet that keeps the fields off screen. Needed with a strict Content Security Policy, see [below](#content-security-policy). |
 
 It is also exported as `@activelayer/signals/standalone`. To vendor it into another project, copy `node_modules/@activelayer/signals/dist/activelayer-signals.min.js` (for example to `public/vendor/activelayer/signals.js`).
 
@@ -87,7 +88,7 @@ Forms added to the page later (modals, client-side navigation) are picked up aut
 
 ```html
 <div
-  class="activelayer-env-wrap"
+  class="activelayer-env-wrap activelayer-offscreen"
   aria-hidden="true"
   style="position:absolute!important;left:-9999px!important;top:-9999px!important;width:1px!important;height:1px!important;overflow:hidden!important;opacity:0!important;pointer-events:none!important;"
 >
@@ -101,7 +102,7 @@ Forms added to the page later (modals, client-side navigation) are picked up aut
   />
 </div>
 <div
-  class="activelayer-behavioral-wrap"
+  class="activelayer-behavioral-wrap activelayer-offscreen"
   aria-hidden="true"
   style="position:absolute!important;left:-9999px!important;top:-9999px!important;width:1px!important;height:1px!important;overflow:hidden!important;opacity:0!important;pointer-events:none!important;"
 >
@@ -115,7 +116,7 @@ Forms added to the page later (modals, client-side navigation) are picked up aut
   />
 </div>
 <div
-  class="activelayer-hp-wrap"
+  class="activelayer-hp-wrap activelayer-offscreen"
   aria-hidden="true"
   style="position:absolute!important;left:-9999px!important;top:-9999px!important;width:1px!important;height:1px!important;overflow:hidden!important;opacity:0!important;pointer-events:none!important;"
 >
@@ -132,6 +133,27 @@ Forms added to the page later (modals, client-side navigation) are picked up aut
 ```
 
 The script finds the inputs by their class, so keep the classes and the names as they are.
+
+### Content Security Policy
+
+The wrappers are kept off screen in three ways, so that one of them always applies:
+
+1. **The stylesheet** `@activelayer/signals/styles.css` (the same file as `dist/activelayer-signals.css`). It has one rule, for `.activelayer-offscreen` and the three wrapper classes.
+2. **An inline `style` attribute** in the markup above. This is the fallback for pages that do not load the stylesheet.
+3. **The script**, which sets the same properties on every wrapper it finds or creates. It does so through the CSSOM, which a Content Security Policy does not restrict.
+
+A policy whose `style-src` has no `'unsafe-inline'` blocks the inline attribute (2). Fields the script creates itself (`data-activelayer`) stay hidden, but server-rendered fields would be visible until the script has run, and stay visible if it never does. With such a policy, load the stylesheet and leave the inline style out:
+
+```html
+<link rel="stylesheet" href="/vendor/activelayer/signals.css" />
+```
+
+```js
+import '@activelayer/signals/styles.css'; // with a bundler
+renderFieldsHtml({ inlineStyle: false }); // markup without style attributes
+```
+
+If you write the markup by hand, drop the `style` attributes and keep the classes. Copy `node_modules/@activelayer/signals/dist/activelayer-signals.css` next to the script when you vendor it. Keep the rule as it is: the fields are moved off screen on purpose, not hidden with `display: none`.
 
 ### `window.ActiveLayer`
 
@@ -170,7 +192,7 @@ The lower-level `BehavioralCollector` and `EnvironmentDetector` classes are expo
 
 ## Good to know
 
-- **Content Security Policy.** One environment check starts a short-lived Web Worker from a `blob:` URL. If your policy forbids that (`worker-src`), the check reports "not available" and everything else keeps working. Inline styles on the field wrappers need `style-src 'unsafe-inline'` or equivalent; without it, hide `.activelayer-hp-wrap`, `.activelayer-behavioral-wrap` and `.activelayer-env-wrap` in your own stylesheet.
+- **Content Security Policy.** One environment check starts a short-lived Web Worker from a `blob:` URL. If your policy forbids that (`worker-src`), the check reports "not available" and everything else keeps working. For a `style-src` without `'unsafe-inline'`, load the stylesheet: see [Content Security Policy](#content-security-policy).
 - **Console.** Two checks call `console.debug`, which browsers hide unless verbose logging is on.
 - **Long-lived pages.** Signals older than an hour are ignored by the server. The collector refreshes the environment signals on its own when they get old.
 - **Never trust the browser.** These fields can be forged or removed. The server SDKs validate everything and report missing fields to the API.

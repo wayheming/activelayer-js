@@ -78,39 +78,68 @@ const activelayer = createClient({
 });
 ```
 
-Use `onError` to see what is going wrong: it is called for every failure, including the ones that fail open. `error.code` is one of `missing_api_key`, `timeout`, `network`, `http` (see `error.status`), `invalid_response`, `invalid_request`.
+Use `onError` to see what is going wrong: it is called for every failure, including the ones that fail open. `error.code` is one of `missing_api_key`, `timeout`, `network`, `http` (see `error.status`), `invalid_response`, `invalid_request`, `invalid_field` (see [Repeated fields](#repeated-fields)). The callback cannot break a check: whatever it throws, and the rejection of an `async` callback, is ignored.
+
+The timeout covers the whole exchange, from connecting to reading the last byte of the response.
 
 To block submissions instead when the API is unavailable, set `failOpen: false`. `check()` then throws an `ActiveLayerError`, which you handle yourself. You can also choose per call: `activelayer.check(input, { failOpen: false, timeoutMs: 5000 })`.
 
 ## Client IP
 
-The visitor's IP address is one of the things a check looks at. **Sending the wrong address, typically the address of your own proxy or load balancer, is the most likely cause of false positives**, because then every visitor appears to come from the same machine.
+The visitor's IP address is one of the things a check looks at. Two mistakes are possible, and both hurt:
 
-Which request header holds the real address depends on what sits in front of your app. `resolveClientIp()` reads it for you; tell it your setup with `trustedProxy`:
+- **Sending the address of your own proxy or load balancer.** Every visitor then appears to come from the same machine, which is the most likely cause of false positives.
+- **Believing a header the visitor wrote.** Anyone can send `X-Forwarded-For: 1.2.3.4`. A header only says something about the visitor when a proxy you trust wrote it.
+
+So `resolveClientIp()` trusts no forwarding header unless you tell it what sits in front of your app:
 
 ```ts
 import { resolveClientIp } from '@activelayer/core';
 
-const ip = resolveClientIp(request.headers, { trustedProxy: 'cloudflare' });
+// Default: the address of the connection, or what Vercel reports on Vercel.
+const ip = resolveClientIp(req.headers, { remoteAddress: req.socket.remoteAddress });
+
+// One reverse proxy of your own in front of the app.
+const ip = resolveClientIp(req.headers, {
+  trustedProxy: 1,
+  remoteAddress: req.socket.remoteAddress,
+});
 ```
 
-| `trustedProxy` | Use it when                                                            | Address is read from                                               |
-| -------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `'vercel'`     | The app runs on Vercel.                                                | `x-vercel-forwarded-for`, then `x-real-ip`, then `x-forwarded-for` |
-| `'cloudflare'` | Every request reaches the app through Cloudflare.                      | `cf-connecting-ip` only                                            |
-| a number `n`   | `n` reverse proxies you control sit in front (nginx, a load balancer). | `x-forwarded-for`, `n` entries from the right                      |
-| `{ header }`   | Your proxy writes the client address into a header of its own.         | That header, for example `{ header: 'fly-client-ip' }`             |
-| `'none'`       | The app is reached directly, with no proxy.                            | `remoteAddress` only; headers are ignored                          |
-| `'auto'`       | Default. You have not said.                                            | Best effort, see below                                             |
+| `trustedProxy` | Use it when                                                                                                       | Address is read from                                                          |
+| -------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `'auto'`       | Default.                                                                                                          | On Vercel: the Vercel headers. Anywhere else: `remoteAddress` only, no header |
+| `'vercel'`     | The app runs on Vercel.                                                                                           | `x-vercel-forwarded-for`, then `x-real-ip`, then `x-forwarded-for`            |
+| `'cloudflare'` | Requests can reach the app through your Cloudflare zone and no other way.                                         | `cf-connecting-ip` only                                                       |
+| a number `n`   | `n` reverse proxies you control sit in front (nginx, a load balancer), and the app cannot be reached around them. | `x-forwarded-for`, `n` entries from the right                                 |
+| `{ header }`   | Your proxy overwrites a header of its own with the client address.                                                | That header, for example `{ header: 'fly-client-ip' }`                        |
+| `'none'`       | The app is reached directly, with no proxy.                                                                       | `remoteAddress` only                                                          |
 
-`'auto'` uses the Vercel headers when it runs on Vercel, `cf-connecting-ip` when the request carries Cloudflare's `cf-ray` header, and otherwise the first address in `x-forwarded-for`, then `x-real-ip`, then `remoteAddress`. It is convenient, but it believes headers that a client can forge when nothing in front of your app overwrites them. **Set `trustedProxy` explicitly in production.**
+Every mode falls back to `remoteAddress` when its header is missing.
 
-Notes:
+**Vercel.** Vercel overwrites `x-forwarded-for`, `x-real-ip` and `x-vercel-forwarded-for` on every request and does not forward values a client sent, so they can be believed ([Vercel docs](https://vercel.com/docs/headers/request-headers)). `'auto'` recognises Vercel by the `VERCEL=1` environment variable that Vercel sets.
 
-- Pass `remoteAddress` (for example `req.socket.remoteAddress`) when your platform has it; it is the fallback in every mode.
-- Cloudflare in front of Vercel: use `'cloudflare'`, and make sure the app cannot be reached around Cloudflare.
-- `resolveClientIp()` returns `null` when it finds no address. Leave `ip` out in that case. Do not substitute your server's own address.
-- Ports, IPv6 brackets and IPv4-mapped IPv6 (`::ffff:203.0.113.7`) are cleaned up; anything that is not an IP address is ignored.
+**Cloudflare.** `'cloudflare'` is never chosen for you, and a request that merely carries `cf-ray` or `cf-connecting-ip` is not believed. Use it only when the connection from Cloudflare to your origin is authenticated for your zone: a Cloudflare Tunnel with no public access to the origin, or Authenticated Origin Pulls with a certificate of your zone or hostname. Allowing Cloudflare's IP ranges is not enough, because those ranges are shared by every Cloudflare customer; without authenticated ingress, anyone who finds your origin can send `cf-connecting-ip` themselves ([Cloudflare docs](https://developers.cloudflare.com/fundamentals/reference/http-headers/#trust-visitor-ip-headers)). The same goes for Cloudflare in front of Vercel: the deployment must not be reachable on its own URL.
+
+**When no address is known.** `resolveClientIp()` returns `null`. Leave `ip` out of the check in that case, and never substitute a guess. Be aware of what happens next: a check without an `ip` is judged by the address it came from, which is your server, the same one for every visitor. That costs accuracy, so it is worth configuring `trustedProxy` (or passing `remoteAddress`) rather than leaving it at that.
+
+Ports, IPv6 brackets and IPv4-mapped IPv6 (`::ffff:203.0.113.7`) are cleaned up; anything that is not an IP address is ignored.
+
+## Repeated fields
+
+A form post can carry the same field twice (`message=hello&message=spam`). Frameworks disagree on what that means: `FormData.get()` returns the first value, `Object.fromEntries(formData)` keeps the last, and `express.urlencoded()` builds a list. A check that looked at one value while your code used another would be worthless.
+
+`checkSubmission()` therefore refuses a submission in which a field it reads (the mapped fields and the signal fields) appears more than once, or is a list or an object instead of a single value. The API is not asked. The result is:
+
+```ts
+{ isSpam: true, failedOpen: false, detectionId: null, error } // error.code === 'invalid_field'
+```
+
+This is not an outage, so it does not fail open, whatever `failOpen` says. Fields you do not check (a group of checkboxes, say) may repeat freely. `readField()` returns the list of all values for a repeated field, and `extractFields()` throws the same `invalid_field` error.
+
+## Text limits
+
+Values longer than the API accepts are shortened. The cut never splits a character: an emoji or other character that straddles the limit is dropped as a whole, and stray surrogates are replaced, so the request body is always valid Unicode. `truncate(text, max)` is exported if you need the same for your own fields.
 
 ## Feedback
 

@@ -163,52 +163,64 @@ describe('resolveClientIp', () => {
   });
 
   describe("'auto' (default)", () => {
-    it('uses the first x-forwarded-for entry', () => {
-      expect(resolveClientIp(h({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1' }))).toBe(
-        '203.0.113.7',
-      );
+    const forged = h({
+      'x-forwarded-for': '6.6.6.6, 10.0.0.1',
+      'x-real-ip': '6.6.6.6',
+      'cf-ray': '8f1a2b3c4d5e6f70-AMS',
+      'cf-connecting-ip': '6.6.6.6',
+      'true-client-ip': '6.6.6.6',
+      'x-vercel-forwarded-for': '6.6.6.6',
+      forwarded: 'for=6.6.6.6',
     });
 
-    it('skips entries that are not IP addresses', () => {
-      expect(resolveClientIp(h({ 'x-forwarded-for': 'unknown, 203.0.113.7:4711' }))).toBe(
-        '203.0.113.7',
-      );
+    it('believes no header a visitor could have written', () => {
+      expect(resolveClientIp(forged)).toBeNull();
+      expect(resolveClientIp(forged, { trustedProxy: 'auto' })).toBeNull();
     });
 
-    it('uses cf-connecting-ip when the request came through Cloudflare', () => {
-      expect(
-        resolveClientIp(
-          h({
-            'cf-ray': '8f1a2b3c4d5e6f70-AMS',
-            'cf-connecting-ip': '203.0.113.7',
-            'x-forwarded-for': '203.0.113.7, 172.70.1.1',
-          }),
-        ),
-      ).toBe('203.0.113.7');
-      // Without the Cloudflare request id, the header alone is not believed.
-      expect(
-        resolveClientIp(h({ 'cf-connecting-ip': '6.6.6.6', 'x-forwarded-for': '203.0.113.7' })),
-      ).toBe('203.0.113.7');
+    it('uses the peer address', () => {
+      expect(resolveClientIp(forged, { remoteAddress: '198.51.100.9' })).toBe('198.51.100.9');
+      expect(resolveClientIp(h({}), { remoteAddress: '::ffff:198.51.100.9' })).toBe('198.51.100.9');
+      expect(resolveClientIp(h({}))).toBeNull();
     });
 
-    it('uses the Vercel headers on Vercel', () => {
+    it('uses the Vercel headers on Vercel, which Vercel overwrites', () => {
       vi.stubEnv('VERCEL', '1');
       expect(
         resolveClientIp(
           h({ 'x-vercel-forwarded-for': '203.0.113.7', 'x-forwarded-for': '6.6.6.6' }),
         ),
       ).toBe('203.0.113.7');
+      expect(resolveClientIp(h({ 'x-forwarded-for': '203.0.113.7' }))).toBe('203.0.113.7');
     });
 
-    it('falls back to x-real-ip, then the socket address, then null', () => {
-      expect(resolveClientIp(h({ 'x-real-ip': '203.0.113.7' }))).toBe('203.0.113.7');
-      expect(resolveClientIp(h({}), { remoteAddress: '198.51.100.9' })).toBe('198.51.100.9');
-      expect(resolveClientIp(h({}))).toBeNull();
+    it('does not take any other value of VERCEL for the platform', () => {
+      vi.stubEnv('VERCEL', 'false');
+      expect(resolveClientIp(h({ 'x-vercel-forwarded-for': '6.6.6.6' }))).toBeNull();
+    });
+  });
+
+  describe('opting in to forwarding headers', () => {
+    const headers = {
+      'x-forwarded-for': '6.6.6.6, 203.0.113.7',
+      'cf-connecting-ip': '203.0.113.8',
+    };
+
+    it('reads x-forwarded-for only with a number of proxies', () => {
+      expect(resolveClientIp(headers)).toBeNull();
+      expect(resolveClientIp(headers, { trustedProxy: 1 })).toBe('203.0.113.7');
+    });
+
+    it("reads cf-connecting-ip only with 'cloudflare'", () => {
+      expect(resolveClientIp(headers, { remoteAddress: '198.51.100.9' })).toBe('198.51.100.9');
+      expect(resolveClientIp(headers, { trustedProxy: 'cloudflare' })).toBe('203.0.113.8');
     });
   });
 
   it('reads Node.js header records, including repeated headers', () => {
-    expect(resolveClientIp({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1' })).toBe('203.0.113.7');
+    expect(
+      resolveClientIp({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1' }, { trustedProxy: 2 }),
+    ).toBe('203.0.113.7');
     expect(
       resolveClientIp({ 'x-forwarded-for': ['203.0.113.7', '10.0.0.1'] }, { trustedProxy: 1 }),
     ).toBe('10.0.0.1');

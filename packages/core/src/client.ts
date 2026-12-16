@@ -1,3 +1,4 @@
+import { callSafely } from './callbacks';
 import { ActiveLayerError } from './errors';
 import {
   buildCheckPayload,
@@ -32,8 +33,11 @@ export interface ActiveLayerOptions {
    * never blocks your visitors. `false`: the check throws an `ActiveLayerError`.
    */
   failOpen?: boolean;
-  /** Called with every error, including the ones that fail open. Use it for logging. */
-  onError?: (error: ActiveLayerError) => void;
+  /**
+   * Called with every error, including the ones that fail open. Use it for
+   * logging. Whatever it throws or rejects with is ignored.
+   */
+  onError?: (error: ActiveLayerError) => unknown;
   /** `fetch` implementation. Defaults to the global one. */
   fetch?: typeof fetch;
   /** Added to the `User-Agent` of API requests, for example `'my-app/1.2.0'`. */
@@ -50,7 +54,11 @@ export interface RequestOptions {
 }
 
 export interface CheckResult {
-  /** `true` when the submission is spam and should be rejected. */
+  /**
+   * `true` when the submission should be rejected: the API judged it spam, or
+   * a checked field was submitted more than once (then `error.code` is
+   * `'invalid_field'` and the API was not asked).
+   */
   isSpam: boolean;
   /** Identifier of this check. Keep it to report feedback later. `null` when the check failed open. */
   detectionId: string | null;
@@ -58,7 +66,7 @@ export interface CheckResult {
   executionTime: number | null;
   /** `true` when the API could not be asked and the submission was let through. */
   failedOpen: boolean;
-  /** The reason the check failed open. */
+  /** The reason the check failed open, or the reason the submission was refused without a check. */
   error?: ActiveLayerError;
 }
 
@@ -100,6 +108,11 @@ export interface CheckSubmissionOptions {
   context?: CheckContext;
   /** Which signal fields the form renders. See {@link ExpectSignals}. */
   expectSignals?: ExpectSignals;
+  /**
+   * Read the signal fields from here instead of from the submission. Use it
+   * when the submission is validated data that no longer holds them.
+   */
+  signals?: SubmissionSource | null;
   timestamp?: Date | number;
 }
 
@@ -123,7 +136,15 @@ function isBrowser(): boolean {
   );
 }
 
-/** Combine a submitted form and the per-request options into a check input. */
+function failedOpen(error: ActiveLayerError): CheckResult {
+  return { isSpam: false, detectionId: null, executionTime: null, failedOpen: true, error };
+}
+
+/**
+ * Combine a submitted form and the per-request options into a check input.
+ * Throws an `ActiveLayerError` (`invalid_field`) when a mapped field was
+ * submitted more than once.
+ */
 export function buildSubmissionInput(
   source: SubmissionSource,
   options: CheckSubmissionOptions = {},
@@ -136,7 +157,7 @@ export function buildSubmissionInput(
     ...extractFields(source, options.fields),
     type: options.type ?? 'form',
     context,
-    signals: source,
+    signals: options.signals !== undefined ? options.signals : source,
   };
   if (options.ip !== undefined) input.ip = options.ip;
   if (options.userAgent !== undefined) input.userAgent = options.userAgent;
@@ -151,7 +172,7 @@ export class ActiveLayer {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly failOpen: boolean;
-  private readonly onError: ((error: ActiveLayerError) => void) | undefined;
+  private readonly onError: ((error: ActiveLayerError) => unknown) | undefined;
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly userAgent: string;
 
@@ -189,13 +210,12 @@ export class ActiveLayer {
       const body = await this.request('POST', path, buildCheckPayload(input), options);
       return this.parseVerdict(body);
     } catch (error) {
-      return this.settle(error, options, (failure) => ({
-        isSpam: false,
-        detectionId: null,
-        executionTime: null,
-        failedOpen: true,
-        error: failure,
-      }));
+      if (error instanceof ActiveLayerError && error.code === 'invalid_field') {
+        // Not an outage, so it never fails open: the same field arrived more
+        // than once and there is no telling which value would be processed.
+        return this.refuse(error);
+      }
+      return this.settle(error, options, failedOpen);
     }
   }
 
@@ -207,13 +227,25 @@ export class ActiveLayer {
   /**
    * Check a submitted form as a whole: the mapped fields are read from it,
    * and so are the signal fields.
+   *
+   * A mapped field that was submitted more than once is rejected (`isSpam:
+   * true`, `error.code === 'invalid_field'`) without asking the API.
    */
-  checkSubmission(
+  async checkSubmission(
     source: SubmissionSource,
     options: CheckSubmissionOptions = {},
     requestOptions?: RequestOptions,
   ): Promise<CheckResult> {
-    return this.check(buildSubmissionInput(source, options), requestOptions);
+    let input: CheckInput;
+    try {
+      input = buildSubmissionInput(source, options);
+    } catch (error) {
+      if (error instanceof ActiveLayerError && error.code === 'invalid_field') {
+        return this.refuse(error);
+      }
+      return this.settle(error, requestOptions ?? {}, failedOpen);
+    }
+    return this.check(input, requestOptions);
   }
 
   /** Tell ActiveLayer that a verdict was wrong, or confirm that it was right. */
@@ -273,14 +305,15 @@ export class ActiveLayer {
     };
   }
 
+  /** The result for a submission that is refused without asking the API. */
+  private refuse(error: ActiveLayerError): CheckResult {
+    this.report(error);
+    return { isSpam: true, detectionId: null, executionTime: null, failedOpen: false, error };
+  }
+
+  /** Neither a throw nor a rejected promise of the callback changes the outcome. */
   private report(error: ActiveLayerError): void {
-    if (this.onError) {
-      try {
-        this.onError(error);
-      } catch {
-        // A logging callback must never change the outcome of a check.
-      }
-    }
+    callSafely(this.onError, error);
   }
 
   /** Turn a failure into the fail-open result, or rethrow it when failing closed. */
@@ -332,11 +365,28 @@ export class ActiveLayer {
         ? options.timeoutMs
         : this.timeoutMs;
     const controller = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The deadline covers the whole exchange: connecting, the response
+    // headers and reading the body. It does not rely on the fetch
+    // implementation honouring the abort signal, it only asks it to.
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new ActiveLayerError(
+            'timeout',
+            `ActiveLayer: no answer from the API within ${timeoutMs} ms.`,
+          ),
+        );
+        controller.abort();
+      }, timeoutMs);
+    });
+    // Nothing is listening once the request has settled.
+    deadline.catch(() => {});
+    const beforeDeadline = <T>(work: Promise<T>): Promise<T> => {
+      // A read that is abandoned at the deadline rejects later, when it is aborted.
+      work.catch(() => {});
+      return Promise.race([work, deadline]);
+    };
 
     try {
       const headers: Record<string, string> = {
@@ -352,33 +402,34 @@ export class ActiveLayer {
 
       let response: Response;
       try {
-        response = await fetchImpl(this.baseUrl + path, init);
+        response = await beforeDeadline(Promise.resolve(fetchImpl(this.baseUrl + path, init)));
       } catch (cause) {
-        if (timedOut) {
-          throw new ActiveLayerError(
-            'timeout',
-            `ActiveLayer: no answer from the API within ${timeoutMs} ms.`,
-            { cause },
-          );
+        if (cause instanceof ActiveLayerError) {
+          throw cause;
         }
         throw new ActiveLayerError('network', 'ActiveLayer: the API could not be reached.', {
           cause,
         });
       }
 
-      let parsed: unknown;
-      let raw = '';
+      let raw: string;
       try {
-        raw = await response.text();
+        raw = await beforeDeadline(response.text());
+      } catch (cause) {
+        if (cause instanceof ActiveLayerError) {
+          throw cause;
+        }
+        throw new ActiveLayerError(
+          'network',
+          'ActiveLayer: the connection failed while the answer of the API was read.',
+          { status: response.status, cause },
+        );
+      }
+
+      let parsed: unknown;
+      try {
         parsed = raw === '' ? undefined : JSON.parse(raw);
       } catch (cause) {
-        if (timedOut) {
-          throw new ActiveLayerError(
-            'timeout',
-            `ActiveLayer: no answer from the API within ${timeoutMs} ms.`,
-            { cause },
-          );
-        }
         if (response.ok) {
           throw new ActiveLayerError(
             'invalid_response',
