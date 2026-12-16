@@ -7,6 +7,11 @@ Each package keeps its own changelog, maintained by [Changesets](https://github.
 - [`@activelayer/next`](packages/next/CHANGELOG.md)
 - [`@activelayer/express`](packages/express/CHANGELOG.md)
 
+## 0.1.2
+
+- **Next.js, Zod helpers.** `safeParseNotSpam()` and `notSpam()` reject a submission whose raw form data repeats a checked field, as `withActiveLayer()` already did.
+- **Docs.** `trustedProxy: 'auto'` needs Vercel's system environment variables to recognise Vercel; projects that disabled them must enable them or set `trustedProxy: 'vercel'`.
+
 ## 0.1.1
 
 Fixes from the review of 0.1.0, in all four packages. The details are in each package's changelog.

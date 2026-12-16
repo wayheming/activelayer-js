@@ -14,6 +14,9 @@
  *
  * - `'auto'` (default): on Vercel, the address Vercel reports. Anywhere else,
  *   the address of the TCP peer (`remoteAddress`) and no header at all.
+ *   Vercel is recognised by its `VERCEL` system environment variable; a
+ *   project that has system environment variables disabled must enable them
+ *   or use `'vercel'`.
  * - `'vercel'`: the app runs on Vercel, which overwrites its forwarding
  *   headers on every request.
  * - `'cloudflare'`: read `cf-connecting-ip`. Only use it when requests can
@@ -166,7 +169,15 @@ function first(headers: HeadersLike, name: string): string | null {
   return parseList(readHeader(headers, name))[0] ?? null;
 }
 
-/** Vercel sets `VERCEL=1` in its build and runtime environment. */
+/**
+ * Vercel sets the system environment variable `VERCEL=1` in its build and
+ * runtime environment. It is the only sign of the platform that a visitor
+ * cannot fake. A project can switch system environment variables off; the
+ * platform then goes unrecognised, `'auto'` falls back to the peer address,
+ * and the project has to enable them or set `trustedProxy: 'vercel'`.
+ *
+ * @see https://vercel.com/docs/environment-variables/system-environment-variables#vercel
+ */
 function runsOnVercel(): boolean {
   try {
     return typeof process !== 'undefined' && !!process.env && process.env.VERCEL === '1';

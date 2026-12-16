@@ -1,5 +1,11 @@
 # @activelayer/signals
 
+## 0.1.2
+
+### Patch Changes
+
+- No changes. Released together with the other packages.
+
 ## 0.1.1
 
 ### Patch Changes

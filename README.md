@@ -99,7 +99,7 @@ Versions and changelogs are managed with [Changesets](https://github.com/changes
 2. **Merge to `main`.** The release workflow opens (or updates) a pull request titled **Version Packages**. It applies the pending changesets: it bumps the versions, updates each package's `CHANGELOG.md`, and removes the changeset files.
 3. **Merge the Version Packages pull request.** The workflow runs again, finds versions that are not on npm yet, builds, and publishes them with `--access public` and [provenance](https://docs.npmjs.com/generating-provenance-statements). It also creates the git tags and GitHub releases.
 
-A version that is set in a `package.json` but not yet on npm is published by the same step, without a changeset. `0.1.1` was prepared that way: the versions and changelog entries were written by hand in the pull request.
+A version that is set in a `package.json` but not yet on npm is published by the same step, without a changeset. `0.1.1` and `0.1.2` were prepared that way: the versions and changelog entries were written by hand in the pull request.
 
 ### One-time setup
 

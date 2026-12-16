@@ -91,6 +91,8 @@ Alternatively, set `trustedProxy` on the middleware. It takes precedence over `r
 
 `'cloudflare'` is only safe with authenticated ingress for your zone: a Cloudflare Tunnel with no public access to the origin, or Authenticated Origin Pulls with a certificate of your zone or hostname. Allowing Cloudflare's IP ranges is not enough, because they are shared by all Cloudflare customers ([Cloudflare docs](https://developers.cloudflare.com/fundamentals/reference/http-headers/#trust-visitor-ip-headers)).
 
+On Vercel, `'auto'` depends on the [`VERCEL` system environment variable](https://vercel.com/docs/environment-variables/system-environment-variables#vercel); with system environment variables disabled, use `'vercel'`.
+
 More detail is in the [`@activelayer/core` README](../core/README.md#client-ip).
 
 ## Signals

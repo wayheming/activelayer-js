@@ -1,5 +1,13 @@
 # @activelayer/next
 
+## 0.1.2
+
+### Patch Changes
+
+- `safeParseNotSpam()` and `notSpam()` now reject a submission whose raw `formData` holds a checked field (`email`, `name`, `message`, or what `fields` maps) more than once, with `error.code === 'invalid_field'` and without asking the API. `Object.fromEntries()` hid the repetition from the parsed data. This is the rule `withActiveLayer()` already applied.
+- `safeParseNotSpam()` uses its input as the raw submission when the input is a `FormData` or `URLSearchParams` and no `formData` option is given.
+- Docs and the one-time warning: on Vercel with system environment variables disabled, enable them or set `trustedProxy: 'vercel'`.
+
 ## 0.1.1
 
 ### Patch Changes

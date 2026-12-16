@@ -144,7 +144,11 @@ export async function send(formData: FormData) {
 }
 ```
 
-It runs `schema.safeParseAsync()` and sends only data that parsed. The result is one of:
+It runs `schema.safeParseAsync()` and sends only data that parsed.
+
+`Object.fromEntries(formData)` keeps one value per field, the last one, so the parsed data cannot show that a field was posted twice. The raw `formData` you pass in the options can: if it holds a checked field (`email`, `name`, `message`, or whatever `fields` maps) more than once, the submission is rejected without asking the API, the same as in `withActiveLayer()`. It comes back as spam with `parsed.result.error.code === 'invalid_field'`. `notSpam()` applies the same rule. Without `formData` in the options there is nothing to compare against, so always pass it.
+
+The result is one of:
 
 | `success` | `spam`  | Also set                                | Meaning                     |
 | --------- | ------- | --------------------------------------- | --------------------------- |
@@ -170,7 +174,7 @@ Spam becomes a form-level issue (`message` and `path` are options). With Zod 4 t
 For both:
 
 - The check is asynchronous: `notSpam()` needs `safeParseAsync()` or `parseAsync()`.
-- Pass the raw `formData`. Zod drops fields that are not in the schema, and the signal fields are not.
+- Pass the raw `formData`. Zod drops fields that are not in the schema, and the signal fields are not. It is also what a repeated field is detected in.
 - Options: everything `checkSubmission()` takes, plus `message` for the spam message and `onResult(result)` to get the `detectionId`.
 
 ## Signals
@@ -211,13 +215,13 @@ Once the component is on a form, set **`expectSignals: true`** in that form's ch
 
 The visitor's IP address is part of every check. It has to be the visitor's, and it has to come from a source the visitor cannot write. Anyone can send an `X-Forwarded-For` header, so **no forwarding header is believed unless you say what sits in front of your app.**
 
-| Where the app runs                                                       | What to set                                                                                                                        |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Vercel                                                                   | Nothing. The default (`'auto'`) uses the headers Vercel overwrites on every request.                                               |
-| Your own server behind one reverse proxy (nginx, Caddy, a load balancer) | `trustedProxy: 1`, or the number of proxies. Each must append to `x-forwarded-for`, and the app must not be reachable around them. |
-| A platform that sets a header of its own                                 | `trustedProxy: { header: 'fly-client-ip' }`                                                                                        |
-| Behind Cloudflare, with authenticated ingress                            | `trustedProxy: 'cloudflare'`. See below.                                                                                           |
-| Directly on the internet, no proxy                                       | `trustedProxy: 'none'`                                                                                                             |
+| Where the app runs                                                       | What to set                                                                                                                                        |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vercel                                                                   | Nothing, unless system environment variables are disabled (see below). The default (`'auto'`) uses the headers Vercel overwrites on every request. |
+| Your own server behind one reverse proxy (nginx, Caddy, a load balancer) | `trustedProxy: 1`, or the number of proxies. Each must append to `x-forwarded-for`, and the app must not be reachable around them.                 |
+| A platform that sets a header of its own                                 | `trustedProxy: { header: 'fly-client-ip' }`                                                                                                        |
+| Behind Cloudflare, with authenticated ingress                            | `trustedProxy: 'cloudflare'`. See below.                                                                                                           |
+| Directly on the internet, no proxy                                       | `trustedProxy: 'none'`                                                                                                                             |
 
 ```ts
 // lib/activelayer.ts
@@ -231,6 +235,8 @@ export const activelayer = createActiveLayer({
 // then: activelayer.checkSubmission(...), activelayer.withActiveLayer(...),
 // activelayer.safeParseNotSpam(...), activelayer.notSpam(...)
 ```
+
+**Vercel with system environment variables disabled.** `'auto'` recognises Vercel by its [`VERCEL` system environment variable](https://vercel.com/docs/environment-variables/system-environment-variables#vercel). If the project has system environment variables disabled ("Automatically expose System Environment Variables" is off in the project settings), `'auto'` cannot tell that it runs on Vercel and sends no visitor IP: enable them, or set `trustedProxy: 'vercel'`.
 
 **Self-hosting: set `trustedProxy`.** Next.js does not expose the address of the connection to Server Actions and Route Handlers, and outside Vercel the default trusts no header. Without `trustedProxy` (or an `ip` you pass yourself) the check is sent without an IP address, and the API then judges it by the address it came from: your server, the same for every visitor. The package logs a warning once when that happens. `trustedProxy: 'none'` says it is intended and silences the warning.
 
