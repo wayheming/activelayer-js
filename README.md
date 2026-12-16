@@ -95,6 +95,8 @@ The browser test needs Chromium once: `pnpm --filter @activelayer/signals exec p
 
 Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets). Packages are published to npm under the `@activelayer` scope by the **Release** workflow, which a maintainer starts by hand. Nothing is published on a push, and nobody publishes from a laptop.
 
+The four packages are released together and always share one version. Changesets is configured with a `fixed` group, so a changeset that names a single package still moves all four to the same new version; the ones without changes of their own get a version bump only. `pnpm test:release` checks this, and it runs in CI.
+
 1. **Describe the change.** In the pull request that changes a package, run `pnpm changeset`, pick the packages and the bump (patch, minor or major), and write one line for the changelog. Commit the generated file in `.changeset/`.
 2. **Merge to `main`.** The **Version Packages** workflow opens (or updates) a pull request with that title. It applies the pending changesets: it bumps the versions, updates each package's `CHANGELOG.md`, and removes the changeset files. This workflow cannot publish.
 3. **Merge the Version Packages pull request,** and wait for CI to pass on the resulting commit on `main`. Pull requests opened by a workflow do not start CI on their own; close and reopen the pull request to run it there.

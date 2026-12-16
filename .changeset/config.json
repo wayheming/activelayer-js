@@ -2,7 +2,9 @@
   "$schema": "https://unpkg.com/@changesets/config/schema.json",
   "changelog": "@changesets/cli/changelog",
   "commit": false,
-  "fixed": [],
+  "fixed": [
+    ["@activelayer/signals", "@activelayer/core", "@activelayer/next", "@activelayer/express"]
+  ],
   "linked": [],
   "access": "public",
   "baseBranch": "main",
