@@ -99,6 +99,7 @@ export const POST = withActiveLayer(
 
 The wrapper checks `POST`, `PUT` and `PATCH` requests with a form (`application/x-www-form-urlencoded`, `multipart/form-data`) or JSON body. Spam is answered with `422` and `{ "error": "spam_detected" }` and your handler does not run. Other requests go straight to the handler, with `check` set to `null`.
 
+- The wrapper reads a copy of the body. For routes that receive large file uploads, call `checkSubmission(formData, { headers: request.headers, ... })` inside the handler instead, after you have read the form yourself.
 - `onSpam: (request, result) => Response` builds the spam response yourself.
 - `block: false` always calls the handler; decide there with `check.isSpam`.
 

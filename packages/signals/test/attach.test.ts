@@ -1,5 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { attach, autoAttach, collectSignals, getHandle } from '../src/attach';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  attach,
+  autoAttach,
+  collectSignals,
+  getEnvironmentDetector,
+  getHandle,
+} from '../src/attach';
 import { FIELD_CLASSES, FIELD_NAMES, renderFieldsHtml } from '../src/fields';
 import type { BehavioralSignals, EnvironmentSignals } from '../src/types';
 
@@ -169,6 +175,33 @@ describe('attach', () => {
     const count = seen.filter((entry) => entry.startsWith(FIELD_NAMES.environment)).length;
     handle.sync();
     expect(seen.filter((entry) => entry.startsWith(FIELD_NAMES.environment))).toHaveLength(count);
+  });
+
+  it('collects the environment again once the result is older than 30 minutes', async () => {
+    const el = form();
+    const handle = attach(el);
+    cleanups.push(() => handle.destroy());
+    await handle.ready;
+
+    const detector = getEnvironmentDetector();
+    const first = detector.result;
+    expect(first).not.toBeNull();
+
+    const realNow = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(realNow + 31 * 60 * 1000);
+    try {
+      // The old result is still sent while the new one is collected.
+      const stale = JSON.parse(handle.sync()[FIELD_NAMES.environment] ?? '') as EnvironmentSignals;
+      expect(stale.check_timestamp).toBe(first?.check_timestamp);
+      expect(stale).toHaveProperty('canvas_suspicious');
+
+      await detector.refresh();
+      const fresh = JSON.parse(handle.sync()[FIELD_NAMES.environment] ?? '') as EnvironmentSignals;
+      expect(fresh.check_timestamp).toBe(realNow + 31 * 60 * 1000);
+    } finally {
+      now.mockRestore();
+      detector.clearCache();
+    }
   });
 
   it('reports the honeypot value a bot typed', () => {

@@ -5,7 +5,7 @@ Browser collector for the [ActiveLayer](https://activelayer.com) honeypot, behav
 The signals travel with the form in three fields. Your server passes them to the ActiveLayer API together with the submission, using [`@activelayer/core`](../core), [`@activelayer/next`](../next), [`@activelayer/express`](../express) or the Laravel package.
 
 - Works with any stack: a bundler import, or one standalone script file.
-- Small: about 24 kB minified (about 8 kB gzipped), no dependencies.
+- Small: about 24 kB minified (about 9 kB gzipped), no dependencies.
 - Private by design: it records timings and counts, never what was typed. It sets no cookies and stores nothing on the device.
 
 ## The three fields

@@ -174,14 +174,14 @@ export async function checkSubmission(
 }
 
 /** A Route Handler: `(request, context) => Response`. */
-export type RouteHandler<Context = unknown> = (
-  request: Request,
+export type RouteHandler<Context = unknown, Req extends Request = Request> = (
+  request: Req,
   context: Context,
 ) => Response | Promise<Response>;
 
 /** A Route Handler that also receives the result of the check. */
-export type ProtectedRouteHandler<Context = unknown> = (
-  request: Request,
+export type ProtectedRouteHandler<Context = unknown, Req extends Request = Request> = (
+  request: Req,
   context: Context,
   /** The result of the check, or `null` when the request was not checked (no form or JSON body). */
   activelayer: CheckResult | null,
@@ -243,10 +243,10 @@ async function readBody(request: Request): Promise<SubmissionSource | null> {
  * );
  * ```
  */
-export function withActiveLayer<Context = unknown>(
-  handler: ProtectedRouteHandler<Context>,
+export function withActiveLayer<Context = unknown, Req extends Request = Request>(
+  handler: ProtectedRouteHandler<Context, Req>,
   options: WithActiveLayerOptions = {},
-): RouteHandler<Context> {
+): RouteHandler<Context, Req> {
   return async (request, context) => {
     if (!CHECKED_METHODS.includes(request.method.toUpperCase())) {
       return handler(request, context, null);

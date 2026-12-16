@@ -1,4 +1,5 @@
 import { ActiveLayer } from '@activelayer/core';
+import type { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { z as z3 } from 'zod/v3';
@@ -272,6 +273,18 @@ describe('withActiveLayer', () => {
     expect(await broken.json()).toEqual({ result: null });
 
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('withActiveLayer types', () => {
+  it('accepts a handler typed with NextRequest and a params context', () => {
+    type Context = { params: Promise<{ id: string }> };
+    const route = withActiveLayer(async (request: NextRequest, context: Context, check) => {
+      const { id } = await context.params;
+      return Response.json({ id, path: request.nextUrl.pathname, spam: check?.isSpam ?? null });
+    });
+    const typed: (request: NextRequest, context: Context) => Response | Promise<Response> = route;
+    expect(typeof typed).toBe('function');
   });
 });
 

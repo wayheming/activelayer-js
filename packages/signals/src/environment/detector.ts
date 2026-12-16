@@ -25,9 +25,14 @@ export class EnvironmentDetector {
 
   /** Run every check, or return the cached result. */
   detect(): Promise<EnvironmentSignals> {
-    if (this.cached) {
-      return Promise.resolve(this.cached);
-    }
+    return this.cached ? Promise.resolve(this.cached) : this.refresh();
+  }
+
+  /**
+   * Run every check again. The previous result stays available through
+   * {@link result} until the new one is in.
+   */
+  refresh(): Promise<EnvironmentSignals> {
     if (!this.pending) {
       this.pending = this.run().then(
         (signals) => {

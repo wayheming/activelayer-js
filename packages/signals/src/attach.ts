@@ -156,26 +156,25 @@ export function attach(form: HTMLFormElement, options: AttachOptions = {}): Sign
     return JSON.stringify(result || { check_timestamp: Date.now() });
   };
 
+  const writeEnvironment = (): void => {
+    if (!destroyed && inputs.environment) {
+      setFieldValue(inputs.environment, environmentValue());
+    }
+  };
+
   const detectEnvironment = (): Promise<void> => {
     if (!detector) {
       return Promise.resolve();
     }
-    return detector.detect().then(
-      () => {
-        if (!destroyed && inputs.environment) {
-          setFieldValue(inputs.environment, environmentValue());
-        }
-      },
-      () => {},
-    );
+    return detector.detect().then(writeEnvironment, () => {});
   };
 
   /** Collect the environment again when the cached result is getting old. */
   const refreshEnvironment = (): void => {
     const result = detector ? detector.result : null;
     if (detector && result && Date.now() - result.check_timestamp > ENVIRONMENT_REFRESH_MS) {
-      detector.clearCache();
-      void detectEnvironment();
+      // The old result keeps being used until the new one is in.
+      void detector.refresh().then(writeEnvironment, () => {});
     }
   };
 
