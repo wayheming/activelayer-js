@@ -1,0 +1,73 @@
+{
+  "name": "@activelayer/signals",
+  "version": "0.1.0",
+  "description": "Browser collector for the ActiveLayer honeypot, behavioral and environment signals. No CAPTCHA.",
+  "license": "MIT",
+  "homepage": "https://activelayer.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wayheming/activelayer-js.git",
+    "directory": "packages/signals"
+  },
+  "keywords": [
+    "activelayer",
+    "spam",
+    "anti-spam",
+    "honeypot",
+    "forms",
+    "bot-detection"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "./dist/activelayer-signals.js",
+    "./dist/activelayer-signals.min.js"
+  ],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "unpkg": "./dist/activelayer-signals.min.js",
+  "jsdelivr": "./dist/activelayer-signals.min.js",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./fields": {
+      "import": {
+        "types": "./dist/fields.d.ts",
+        "default": "./dist/fields.js"
+      },
+      "require": {
+        "types": "./dist/fields.d.cts",
+        "default": "./dist/fields.cjs"
+      }
+    },
+    "./standalone": "./dist/activelayer-signals.min.js",
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean.mjs dist && tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "happy-dom": "^21.0.4"
+  }
+}

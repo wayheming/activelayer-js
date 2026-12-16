@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Opt-in form</title>
+  </head>
+  <body>
+    <h1>Contact</h1>
+    <form id="contact" method="post" action="/submit" data-activelayer>
+      <label>Name <input name="name" /></label>
+      <label>Email <input name="email" type="email" /></label>
+      <label>Message <textarea name="message"></textarea></label>
+      <button type="submit">Send</button>
+    </form>
+    <form id="untouched" method="post" action="/submit">
+      <input name="q" />
+    </form>
+    <script src="/activelayer-signals.min.js"></script>
+  </body>
+</html>
